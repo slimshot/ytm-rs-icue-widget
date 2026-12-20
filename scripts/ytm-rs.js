@@ -24,11 +24,19 @@ async function ensureBraccato() {
   if (braccatoLoadAttempted) return false;
   braccatoLoadAttempted = true;
   try {
-    console.log('ytm-rs: loading Braccato element...');
+    console.log('ytm-rs: loading Braccato element and parsers...');
     await import("../braccato/core/dist/element.js");
     await customElements.whenDefined('braccato-lyrics');
+    const parsers = await import("../braccato/parsers/dist/index.js");
+    window.TTMLParser = parsers.TTMLParser;
+    window.LRCParser = parsers.LRCParser;
     braccatoReady = true;
-    console.log('ytm-rs: Braccato element loaded successfully');
+    console.log('ytm-rs: Braccato element and parsers loaded successfully');
+    // Re-apply any lyrics that were fetched before Braccato was ready
+    if (lyricsData && lyricsData.length > 0 && $.braccatoLyrics) {
+      $.braccatoLyrics.lyrics = lyricsData;
+      console.log('ytm-rs: re-applied', lyricsData.length, 'lyric lines to Braccato');
+    }
     return true;
   } catch (e) {
     console.error('ytm-rs: Braccato load failed:', e);
@@ -169,6 +177,9 @@ function showView(viewName) {
     if (viewName === 'lyrics') {
       $.braccatoLyrics.currentTime = position;
       $.braccatoLyrics.playing = isPlaying;
+      if (lyricsData && lyricsData.length > 0) {
+        $.braccatoLyrics.lyrics = lyricsData;
+      }
     }
   }
 }
@@ -302,9 +313,6 @@ function schedulePositionTick() {
         $.braccatoLyrics.currentTime = position;
         $.braccatoLyrics.playing = true;
       }
-      if (!braccatoReady && isLyricsView) {
-        renderCustomLyrics(position);
-      }
     }
   }, 1000);
 }
@@ -376,7 +384,7 @@ async function fetchLyrics(song, artist, album, dur) {
 
     var ttml = json.ttml || '';
     console.log('ytm-rs: BetterLyrics TTML length:', ttml.length);
-    var parsed = parseTTML(ttml, dur);
+    var parsed = TTMLParser ? TTMLParser.parse(ttml, Math.floor(dur || 0) * 1000) : [];
     console.log('ytm-rs: parsed BetterLyrics lyrics lines:', parsed ? parsed.length : 0);
 
     if (parsed && parsed.length > 0) {
@@ -449,7 +457,7 @@ async function fetchLRCLib(song, artist, album, dur, fetchKey) {
     }
     console.log('ytm-rs: LRCLib selected result:', best.trackName, 'by', best.artistName,
       '(syncedLyrics length:', best.syncedLyrics.length, ')');
-    var parsed = parseLRC(best.syncedLyrics, dur);
+    var parsed = LRCParser ? LRCParser.parse(best.syncedLyrics, Math.floor(dur || 0) * 1000) : [];
     console.log('ytm-rs: parsed LRCLib lyrics lines:', parsed ? parsed.length : 0);
     setLyricsData(parsed);
   } catch (e) {
@@ -466,26 +474,15 @@ function setLyricsData(parsed) {
   console.log('ytm-rs: setLyricsData called, parsed:', parsed ? parsed.length : 0, 'lines');
   if (parsed && parsed.length > 0) {
     lyricsData = parsed;
-    var braccatoLines = parsed.map(function (line) {
-      return {
-        startTimeMs: Math.round(line.begin * 1000),
-        durationMs: Math.round((line.end - line.begin) * 1000),
-        words: line.text,
-        isInstrumental: line.type === 'instrumental',
-        parts: line.parts && line.parts.length > 0 ? line.parts : null
-      };
-    });
     if ($.braccatoLyrics) {
-      $.braccatoLyrics.lyrics = braccatoLines;
-      console.log('ytm-rs: set braccatoLyrics.lyrics with', braccatoLines.length, 'lines');
+      $.braccatoLyrics.lyrics = parsed;
+      console.log('ytm-rs: set braccatoLyrics.lyrics with', parsed.length, 'lines');
     }
-    renderCustomLyrics(position);
   } else {
     lyricsData = null;
     if ($.braccatoLyrics) {
       $.braccatoLyrics.lyrics = null;
     }
-    renderCustomLyrics(position);
   }
 }
 
@@ -494,358 +491,15 @@ function setInstrumentalData(dur) {
   if (durSec <= 0) durSec = 300; // fallback 5 minutes
   console.log('ytm-rs: setting instrumental track for', durSec, 'seconds');
   lyricsData = [{
-    begin: 0,
-    end: durSec,
-    text: '(Instrumental)',
-    type: 'instrumental'
+    startTimeMs: 0,
+    durationMs: durSec * 1000,
+    words: '(Instrumental)',
+    isInstrumental: true
   }];
   if ($.braccatoLyrics) {
-    $.braccatoLyrics.lyrics = [{
-      startTimeMs: 0,
-      durationMs: durSec * 1000,
-      words: '(Instrumental)',
-      isInstrumental: true
-    }];
+    $.braccatoLyrics.lyrics = lyricsData;
     console.log('ytm-rs: set braccatoLyrics.lyrics to instrumental track');
   }
-  renderCustomLyrics(position);
-}
-
-// ---------------------------------------------------------------------------
-// TTML parser (inline — no @braccato/parsers dependency)
-// Handles formats: HH:MM:SS.mmm, MM:SS.mmm, SS.mmm
-// ---------------------------------------------------------------------------
-function parseTTMLTime(timeStr) {
-  if (!timeStr) return 0;
-  var s = String(timeStr).trim();
-  if (!s.includes(':')) return parseFloat(s) || 0;
-  var parts = s.split(':').map(function (p) { return parseFloat(p) || 0; });
-  if (parts.length === 2) return parts[0] * 60 + parts[1];
-  if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
-  return 0;
-}
-
-function parseTTML(ttml, songDur) {
-  if (!ttml) return null;
-  var lines = [];
-  var INSTR_GAP = 5.0;
-
-  var pRegex = /<p\b[^>]*>([\s\S]*?)<\/p>/gi;
-  var match;
-  while ((match = pRegex.exec(ttml)) !== null) {
-    var tag = match[0];
-    var inner = match[1];
-    var bm = tag.match(/\bbegin="([^"]*)"/);
-    var em = tag.match(/\bend="([^"]*)"/);
-    var begin = bm ? parseTTMLTime(bm[1]) : 0;
-    var end = em ? parseTTMLTime(em[1]) : begin;
-
-    // Parse the <p> inner HTML with DOMParser so nested <span> elements inside
-    // <span ttm:role="x-bg"> containers are handled correctly (regex can't count
-    // nested open/close span tags reliably).
-    var parser = new DOMParser();
-    var doc = parser.parseFromString('<div>' + inner + '</div>', 'text/html');
-    var root = doc.querySelector('div');
-
-    var mainTexts = [];
-    var mainParts = [];
-    var bgParts = [];
-
-    // Helper: check if a span IS an x-bg container
-    function isXbgContainer(span) {
-      return span.getAttribute('ttm:role') === 'x-bg' || span.getAttribute('role') === 'x-bg';
-    }
-    // Helper: check if a span is inside an x-bg container (via any ancestor)
-    function isInsideXbg(span) {
-      var ancestor = span.parentElement;
-      while (ancestor && ancestor !== root) {
-        if (ancestor.getAttribute('ttm:role') === 'x-bg' || ancestor.getAttribute('role') === 'x-bg') {
-          return true;
-        }
-        ancestor = ancestor.parentElement;
-      }
-      return false;
-    }
-
-    // Iterate through root's child nodes in document order. Adjacent <span>
-    // elements with no whitespace text node between them are syllables of the
-    // same word and are grouped into one part. Whitespace text nodes mark
-    // word boundaries.
-    var childNodes = Array.from(root.childNodes);
-    var currentWordSpans = [];
-
-    function flushWordGroup() {
-      if (currentWordSpans.length === 0) return;
-      var words = currentWordSpans.map(function (s) { return s.text; }).join('');
-      var startTime = currentWordSpans[0].startTimeMs;
-      var endTime = currentWordSpans[currentWordSpans.length - 1].endTimeMs;
-      mainParts.push({
-        startTimeMs: startTime,
-        durationMs: endTime - startTime,
-        words: words
-      });
-      mainTexts.push(words);
-      currentWordSpans = [];
-    }
-
-    childNodes.forEach(function (node) {
-      if (node.nodeType === Node.TEXT_NODE) {
-        // Any text between spans (typically whitespace) marks a word boundary
-        flushWordGroup();
-      }
-      else if (node.nodeType === Node.ELEMENT_NODE && node.tagName === 'SPAN') {
-        var span = node;
-        if (isXbgContainer(span)) {
-          // x-bg container breaks word grouping; process its leaf spans as background
-          flushWordGroup();
-          var leafSpans = Array.from(span.querySelectorAll('span'));
-          leafSpans.forEach(function (leaf) {
-            var leafText = leaf.textContent.trim();
-            if (!leafText) return;
-            var lBegin = leaf.getAttribute('begin') ? parseTTMLTime(leaf.getAttribute('begin')) : begin;
-            var lEnd = leaf.getAttribute('end') ? parseTTMLTime(leaf.getAttribute('end')) : end;
-            bgParts.push({
-              startTimeMs: Math.round(lBegin * 1000),
-              durationMs: Math.round((lEnd - lBegin) * 1000),
-              words: leafText,
-              isBackground: true,
-              backgroundGroup: 0
-            });
-          });
-        }
-        else if (!isInsideXbg(span)) {
-          // Main (foreground) span — a syllable of the current word
-          var text = span.textContent.trim();
-          if (text) {
-            var sBegin = span.getAttribute('begin') ? parseTTMLTime(span.getAttribute('begin')) : begin;
-            var sEnd = span.getAttribute('end') ? parseTTMLTime(span.getAttribute('end')) : end;
-            currentWordSpans.push({
-              text: text,
-              startTimeMs: Math.round(sBegin * 1000),
-              endTimeMs: Math.round(sEnd * 1000)
-            });
-          }
-        }
-      }
-    });
-    flushWordGroup();
-
-    // Line-timed TTMLs have no <span> children — the <p> text itself is the line.
-    // If no main parts were collected, use the whole text as one line-level entry
-    // WITHOUT parts, so Braccato renders it as line-synced (no word highlighting).
-    if (mainParts.length === 0 && mainTexts.length === 0) {
-      var fullText = root.textContent.trim();
-      if (fullText) {
-        mainTexts.push(fullText);
-        // Do NOT push to mainParts — omitting parts keeps Braccato in line-synced mode.
-      }
-    }
-
-    // Build main text with single spaces between words.
-    var mainText = mainTexts.join(' ');
-
-    // Only build rich-sync parts when we have span-based (word/syllable) timing.
-    // Line-timed lyrics intentionally omit parts so Braccato stays in line-synced mode.
-    var allParts = null;
-    if (mainParts.length > 0) {
-      var spacedMainParts = [];
-      mainParts.forEach(function (part, index) {
-        if (index > 0) {
-          spacedMainParts.push({
-            startTimeMs: part.startTimeMs,
-            durationMs: 0,
-            words: ' '
-          });
-        }
-        spacedMainParts.push(part);
-      });
-      allParts = spacedMainParts.concat(bgParts).sort(function (a, b) {
-        return a.startTimeMs - b.startTimeMs;
-      });
-    }
-
-    if (mainText) {
-      var lineObj = { begin: begin, end: end, text: mainText, type: 'lyric' };
-      if (allParts) {
-        lineObj.parts = allParts;
-      }
-      lines.push(lineObj);
-    } else {
-      lines.push({ begin: begin, end: end, text: '(Instrumental)', type: 'instrumental', parts: allParts });
-    }
-  }
-
-  var gapRegex = /<gap\b[^>]*>/gi;
-  while ((match = gapRegex.exec(ttml)) !== null) {
-    var tag = match[0];
-    var bm = tag.match(/\bbegin="([^"]*)"/);
-    var em = tag.match(/\bend="([^"]*)"/);
-    var begin = bm ? parseTTMLTime(bm[1]) : 0;
-    var end = em ? parseTTMLTime(em[1]) : begin;
-    lines.push({ begin: begin, end: end, text: '(Instrumental)', type: 'instrumental' });
-  }
-
-  lines.sort(function (a, b) { return a.begin - b.begin; });
-
-  var detected = [];
-  for (var i = 0; i < lines.length; i++) {
-    detected.push(lines[i]);
-    if (i < lines.length - 1) {
-      var gap = lines[i + 1].begin - lines[i].end;
-      if (gap > INSTR_GAP) {
-        detected.push({
-          begin: lines[i].end, end: lines[i + 1].begin,
-          text: '(Instrumental)', type: 'instrumental'
-        });
-      }
-    }
-  }
-
-  if (detected.length > 0 && detected[0].begin > INSTR_GAP) {
-    detected.unshift({ begin: 0, end: detected[0].begin, text: '(Instrumental)', type: 'instrumental' });
-  }
-
-  if (detected.length > 0 && songDur && songDur > 0) {
-    var lastEnd = detected[detected.length - 1].end;
-    var tailGap = songDur - lastEnd;
-    if (tailGap > INSTR_GAP) {
-      detected.push({ begin: lastEnd, end: songDur, text: '(Instrumental)', type: 'instrumental' });
-    }
-  }
-
-  return detected.length > 0 ? detected : null;
-}
-
-// ---------------------------------------------------------------------------
-// LRC parser (inline)
-// Handles [mm:ss.xx] format (2 or 3 digit fractional seconds)
-// ---------------------------------------------------------------------------
-function parseLRC(lrc, songDur) {
-  if (!lrc) return null;
-  var lines = [];
-  var INSTR_GAP = 5.0;
-
-  var regex = /\[(\d{1,2}):(\d{2})\.(\d{2,3})\](.*)/g;
-  var match;
-  while ((match = regex.exec(lrc)) !== null) {
-    var minutes = parseFloat(match[1]) || 0;
-    var seconds = parseFloat(match[2]) || 0;
-    var frac = match[3];
-    var ms = frac.length === 2 ? parseFloat(frac) * 10 : parseFloat(frac);
-    var begin = minutes * 60 + seconds + ms / 1000;
-    var text = match[4].trim();
-    if (text) {
-      lines.push({ begin: begin, end: begin, text: text, type: 'lyric' });
-    } else {
-      lines.push({ begin: begin, end: begin, text: '(Instrumental)', type: 'instrumental' });
-    }
-  }
-
-  lines.sort(function (a, b) { return a.begin - b.begin; });
-
-  for (var i = 0; i < lines.length; i++) {
-    if (i < lines.length - 1) {
-      lines[i].end = lines[i + 1].begin;
-    } else if (songDur && songDur > 0) {
-      lines[i].end = songDur;
-    } else {
-      lines[i].end = lines[i].begin + 5;
-    }
-  }
-
-  var detected = [];
-  for (var i = 0; i < lines.length; i++) {
-    detected.push(lines[i]);
-    if (i < lines.length - 1) {
-      var gap = lines[i + 1].begin - lines[i].end;
-      if (gap > INSTR_GAP) {
-        detected.push({
-          begin: lines[i].end, end: lines[i + 1].begin,
-          text: '(Instrumental)', type: 'instrumental'
-        });
-      }
-    }
-  }
-
-  if (detected.length > 0 && detected[0].begin > INSTR_GAP) {
-    detected.unshift({ begin: 0, end: detected[0].begin, text: '(Instrumental)', type: 'instrumental' });
-  }
-
-  if (detected.length > 0 && songDur && songDur > 0) {
-    var lastEnd = detected[detected.length - 1].end;
-    var tailGap = songDur - lastEnd;
-    if (tailGap > INSTR_GAP) {
-      detected.push({ begin: lastEnd, end: songDur, text: '(Instrumental)', type: 'instrumental' });
-    }
-  }
-
-  return detected.length > 0 ? detected : null;
-}
-
-// ---------------------------------------------------------------------------
-// Render custom lyrics (fallback when Braccato not ready)
-// ---------------------------------------------------------------------------
-function renderCustomLyrics(posSec) {
-  if (!$.lyricsDisplay || !$.lyricsPlaceholder) return;
-  if (!isLyricsView) return;
-
-  $.lyricsPlaceholder.style.display = 'none';
-  $.lyricsDisplay.style.display = 'none';
-  $.lyricsDisplay.innerHTML = '';
-
-  if (!lyricsData || lyricsData.length === 0) {
-    $.lyricsPlaceholder.style.display = '';
-    return;
-  }
-
-  $.lyricsPlaceholder.style.display = 'none';
-  $.lyricsDisplay.style.display = 'block';
-
-  lyricsData.forEach(function (line, idx) {
-    var lineDiv = document.createElement('div');
-    lineDiv.className = 'lyrics-line ' + (line.type === 'instrumental' ? 'instrumental-line' : '');
-    lineDiv.id = 'lyricLine' + idx;
-    var mainDiv = document.createElement('div');
-    mainDiv.className = 'lyrics-main';
-    mainDiv.textContent = line.text;
-    lineDiv.appendChild(mainDiv);
-    if (line.parts && line.parts.length > 0) {
-      line.parts.filter(function (p) { return p.isBackground === true; }).forEach(function (part) {
-        var bgDiv = document.createElement('div');
-        bgDiv.className = 'lyrics-background';
-        bgDiv.textContent = part.words;
-        lineDiv.appendChild(bgDiv);
-      });
-    }
-    $.lyricsDisplay.appendChild(lineDiv);
-  });
-
-  updateLyricsHighlight(posSec);
-}
-
-function updateLyricsHighlight(posSec) {
-  if (!lyricsData || !isLyricsView) return;
-  var activeIdx = -1;
-  for (var i = 0; i < lyricsData.length; i++) {
-    var line = lyricsData[i];
-    var next = lyricsData[i + 1];
-    var lineEnd = next ? next.begin : posSec + 10;
-    if (posSec >= line.begin && posSec < lineEnd) {
-      activeIdx = i;
-      break;
-    }
-  }
-  lyricsData.forEach(function (line, idx) {
-    var el = document.getElementById('lyricLine' + idx);
-    if (el) {
-      if (idx === activeIdx) {
-        el.classList.add('active');
-        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      } else {
-        el.classList.remove('active');
-      }
-    }
-  });
 }
 
 // ---------------------------------------------------------------------------
@@ -871,7 +525,6 @@ function renderSnapshot(snap) {
     currentSongKey = songKey;
     if ($.braccatoLyrics) $.braccatoLyrics.lyrics = null;
     lyricsData = null;
-    renderCustomLyrics(position);
     fetchLyrics(title, artist, album, duration);
   } else if (!title && !artist) {
     console.log('ytm-rs: snapshot has no song data');
@@ -996,7 +649,6 @@ function toggleLyrics() {
       $.braccatoLyrics.currentTime = position;
       $.braccatoLyrics.playing = isPlaying;
     }
-    renderCustomLyrics(position);
   }
 }
 
