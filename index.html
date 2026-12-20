@@ -222,108 +222,109 @@
   }
   .ticker:hover .ticker-track, .ticker:focus-within .ticker-track { animation-play-state: paused; }
   @keyframes ticker-scroll { 0% { transform: translateX(0); } 100% { transform: translateX(calc(var(--shift) * -1)); } }
-  .not-scrolling .ticker-track { animation: none; transform: none; justify-content: center; width: 100%; }
-  .not-scrolling .ticker-item { text-align: center; }
-  /* Widget-specific ticker overrides for song-info placement */
-#tickerTitle {
-  width: 100%;
-  max-width: 100%;
-  --view-max-width: 100%;
-  position: static;
-  top: auto;
-  left: auto;
-  transform: none;
-  margin-top: 0;                      /* was 1 * layout-unit */
-  font-size: calc(var(--layout-unit) * 7);
-}
-
-#tickerTitle .ticker-item {
-  font-size: calc(var(--layout-unit) * 7);
-  line-height: 1.08;                  /* match .title */
-}
+  .not-scrolling .ticker-track { animation: none; transform: none; justify-content: flex-start; width: 100%; }
+  .not-scrolling .ticker-item { text-align: left; }
+  /* Song titles line up with artist and album, not the centered overlay ticker. */
+  #tickerTitle,
+  #tickerTitleL {
+    width: 100%;
+    max-width: 100%;
+    --view-max-width: 100%;
+    position: static;
+    top: auto;
+    left: auto;
+    transform: none;
+    margin-top: 0;
+  }
+  #tickerTitle {
+    font-size: calc(var(--layout-unit) * 7);
+  }
+  #tickerTitle .ticker-item,
+  #tickerTitleL .ticker-item {
+    line-height: 1.08;
+  }
+  #tickerTitle .ticker-item {
+    font-size: calc(var(--layout-unit) * 7);
+  }
   </style>
 
-  <!-- TickerTracker JS -->
+  <!-- TickerTracker JS: one instance per ticker, so lyrics and default views scroll independently -->
   <script>
   window.TickerTracker = (function() {
     "use strict";
-    let ticker = null, track = null, textEl = null, isInitialized = false;
-    const SETUP_DELAY = 100, RESIZE_DEBOUNCE = 200, TEXT_UPDATE_DELAY = 50;
+    var SETUP_DELAY = 100, RESIZE_DEBOUNCE = 200, TEXT_UPDATE_DELAY = 50;
     function debounce(fn, wait) {
-      let t;
-      return function (...a) {
-        clearTimeout(t);
-        t = setTimeout(() => { clearTimeout(t); fn(...a); }, wait);
+      var timer;
+      return function () {
+        var args = arguments;
+        var self = this;
+        clearTimeout(timer);
+        timer = setTimeout(function () { fn.apply(self, args); }, wait);
       };
     }
-    function setupTicker() {
-      while (track.children.length > 1) track.removeChild(track.lastChild);
-      ticker.style.visibility = "hidden";
-      ticker.offsetHeight;
-      ticker.style.visibility = "visible";
-      const cw = Math.ceil(ticker.clientWidth), tw = Math.ceil(textEl.scrollWidth);
-      if (tw <= cw) {
-        ticker.classList.remove("is-scrolling");
-        ticker.classList.add("not-scrolling");
-        track.style.removeProperty("--duration");
-        track.style.removeProperty("--shift");
-        track.style.justifyContent = "center";
-        return;
+    function tickerAlign(tickerEl) {
+      var parent = tickerEl.closest(".song-info-section, .song-info-compact") || tickerEl.parentElement || tickerEl;
+      var align = getComputedStyle(parent).textAlign;
+      if (align === "center") return "center";
+      if (align === "right" || align === "end") return "flex-end";
+      return "flex-start";
+    }
+    function create(tickerId, trackId, textId) {
+      var ticker = document.getElementById(tickerId);
+      var track = document.getElementById(trackId);
+      var textEl = document.getElementById(textId);
+      var ready = !!(ticker && track && textEl);
+      function setup() {
+        if (!ready) return;
+        while (track.children.length > 1) track.removeChild(track.lastChild);
+        ticker.style.visibility = "hidden";
+        ticker.offsetHeight;
+        ticker.style.visibility = "visible";
+        var cw = Math.ceil(ticker.clientWidth);
+        var tw = Math.ceil(textEl.scrollWidth);
+        if (!cw || tw <= cw) {
+          ticker.classList.remove("is-scrolling");
+          ticker.classList.add("not-scrolling");
+          track.style.removeProperty("--duration");
+          track.style.removeProperty("--shift");
+          track.style.justifyContent = tickerAlign(ticker);
+          return;
+        }
+        ticker.classList.remove("not-scrolling");
+        ticker.classList.add("is-scrolling");
+        track.style.removeProperty("justify-content");
+        track.appendChild(textEl.cloneNode(true));
+        var gap = parseInt(getComputedStyle(track).getPropertyValue("--gap"), 10) || 24;
+        var shift = tw + gap;
+        var fs = parseFloat(getComputedStyle(textEl).fontSize) || 16;
+        track.style.setProperty("--shift", shift + "px");
+        track.style.setProperty("--duration", (shift / (fs * 1.5)) + "s");
       }
-      ticker.classList.remove("not-scrolling");
-      ticker.classList.add("is-scrolling");
-      track.style.removeProperty("justify-content");
-      const clone = textEl.cloneNode(true);
-      track.appendChild(clone);
-      const gap = parseInt(getComputedStyle(track).getPropertyValue("--gap")) || 24;
-      const shift = tw + gap, fs = parseFloat(getComputedStyle(textEl).fontSize);
-      track.style.setProperty("--shift", shift + "px");
-      track.style.setProperty("--duration", (shift / (fs * 1.5)) + "s");
-    }
-    function init(tickerId, trackId, textId) {
-      ticker = document.getElementById(tickerId);
-      track = document.getElementById(trackId);
-      textEl = document.getElementById(textId);
-      if (!ticker || !track || !textEl) return false;
-      window.addEventListener("load", () => setTimeout(setupTicker, SETUP_DELAY));
-      window.addEventListener("resize", debounce(setupTicker, RESIZE_DEBOUNCE));
-      isInitialized = true;
-      if (document.readyState === "complete") setTimeout(setupTicker, SETUP_DELAY);
-      return true;
-    }
-    function setText(t) {
-      if (!isInitialized || !textEl) return false;
-      if (textEl.textContent !== t) {
-        textEl.textContent = t;
-        setTimeout(setupTicker, TEXT_UPDATE_DELAY);
+      var onResize = debounce(setup, RESIZE_DEBOUNCE);
+      if (ready) {
+        window.addEventListener("resize", onResize);
+        if (document.readyState === "complete") setTimeout(setup, SETUP_DELAY);
+        else window.addEventListener("load", function () { setTimeout(setup, SETUP_DELAY); });
       }
-      return true;
+      return {
+        isReady: function () { return ready; },
+        setText: function (value) {
+          if (!ready) return false;
+          var next = value == null ? "" : String(value);
+          if (textEl.textContent !== next) {
+            textEl.textContent = next;
+            setTimeout(setup, TEXT_UPDATE_DELAY);
+          }
+          return true;
+        },
+        recalculate: function () {
+          if (!ready) return false;
+          setup();
+          return true;
+        }
+      };
     }
-    function getText() {
-      return (isInitialized && textEl) ? textEl.textContent : "";
-    }
-    function recalculate() {
-      if (!isInitialized) return false;
-      setupTicker();
-      return true;
-    }
-    function setVerticalAlign(a) {
-      if (!isInitialized || !ticker) return false;
-      const v = { top: "10%", center: "50%", middle: "50%", bottom: "90%", header: "15%", footer: "85%" }[a] || (typeof a === "number" ? a + "%" : a);
-      ticker.style.setProperty("--vertical-align", v);
-      return true;
-    }
-    function isReady() {
-      return isInitialized && ticker && track && textEl;
-    }
-    function destroy() {
-      window.removeEventListener("load", setupTicker);
-      window.removeEventListener("resize", debounce(setupTicker, RESIZE_DEBOUNCE));
-      ticker = track = textEl = null;
-      isInitialized = false;
-      return true;
-    }
-    return { init, setText, getText, recalculate, setVerticalAlign, isReady, destroy };
+    return { create: create };
   })();
   </script>
 
@@ -340,6 +341,121 @@
     } catch(e) {}
     return true;
   };
+  </script>
+
+  <!-- MediaViewer inlined in the body. iCUE rejects inline script in head, and file:// blocks external script tags. -->
+  <script>
+  class MediaViewer {
+    constructor(options = {}) {
+      this.container = options.container;
+      this.onMediaLoaded = options.onMediaLoaded || function () {};
+      this.onMediaError = options.onMediaError || function () {};
+      this.debug = options.debug || false;
+      this.positionContainer = null;
+      this.scaleContainer = null;
+      this.rotationContainer = null;
+      this.mediaElement = null;
+      this.currentMediaPath = null;
+      this.supportedImageFormats = ["jpg", "jpeg", "png", "gif", "bmp", "webp", "svg", "ico"];
+      this.supportedVideoFormats = ["mp4", "webm", "ogg", "mov", "avi", "mkv"];
+      if (!this.container) throw new Error("MediaViewer: container is required");
+    }
+    getFileExtension(p) { return String(p).split(".").pop().toLowerCase(); }
+    isImageFile(e) { return this.supportedImageFormats.indexOf(e) !== -1; }
+    isVideoFile(e) { return this.supportedVideoFormats.indexOf(e) !== -1; }
+    log() { if (this.debug) console.log.apply(console, ["[MediaViewer]"].concat([].slice.call(arguments))); }
+    error() { console.error.apply(console, ["[MediaViewer]"].concat([].slice.call(arguments))); }
+    createImageElement(filePath) {
+      var img = document.createElement("img");
+      var self = this;
+      img.src = filePath;
+      img.onerror = function () {
+        self.error("Failed to load image:", filePath);
+        self.onMediaError(new Error("Failed to load image: " + filePath));
+      };
+      img.onload = function () { self.onMediaLoaded(img); };
+      return img;
+    }
+    createVideoElement(filePath) {
+      var video = document.createElement("video");
+      var self = this;
+      video.controls = false;
+      video.autoplay = true;
+      video.loop = true;
+      video.muted = true;
+      video.playsInline = true;
+      video.addEventListener("loadeddata", function () {
+        video.play().then(function () { self.onMediaLoaded(video); }).catch(function (e) {
+          self.error("Error playing video:", e);
+          self.onMediaError(e);
+        });
+      });
+      video.addEventListener("error", function () {
+        var message = video.error && video.error.message ? video.error.message : "Unknown";
+        self.error("Video error:", message);
+        self.onMediaError(new Error("Video error: " + message));
+      });
+      video.src = filePath;
+      return video;
+    }
+    createMediaElement(filePath) {
+      var ext = this.getFileExtension(filePath);
+      if (this.isImageFile(ext)) return this.createImageElement(filePath);
+      if (this.isVideoFile(ext)) return this.createVideoElement(filePath);
+      this.error("Unsupported format:", ext);
+      this.onMediaError(new Error("Unsupported format: " + ext));
+      return null;
+    }
+    createContainers() {
+      this.positionContainer = document.createElement("div");
+      this.positionContainer.className = "position-container";
+      this.scaleContainer = document.createElement("div");
+      this.scaleContainer.className = "scale-container";
+      this.rotationContainer = document.createElement("div");
+      this.rotationContainer.className = "rotation-container";
+      this.rotationContainer.appendChild(this.mediaElement);
+      this.scaleContainer.appendChild(this.rotationContainer);
+      this.positionContainer.appendChild(this.scaleContainer);
+      return this.positionContainer;
+    }
+    applyTransform(params) {
+      params = params || {};
+      if (!this.positionContainer) return;
+      var baseWidth = params.baseWidth || 100;
+      var baseHeight = params.baseHeight || 100;
+      var scaleValue = params.scale !== undefined ? params.scale : 1;
+      var posX = params.positionX || 0;
+      var posY = params.positionY || 0;
+      var rotation = params.angle || 0;
+      var minScale = Math.min(this.container.clientWidth / baseWidth, this.container.clientHeight / baseHeight);
+      this.positionContainer.style.transform = "translate(" + (posX * minScale) + "px, " + (posY * minScale) + "px)";
+      this.scaleContainer.style.transform = "scale(" + (scaleValue * minScale) + ")";
+      this.rotationContainer.style.transform = "rotate(" + rotation + "deg)";
+    }
+    loadMedia(params) {
+      params = params || {};
+      var filePath = params.path;
+      if (!filePath) { this.clear(); return; }
+      var decoded = decodeURIComponent(filePath);
+      if (this.currentMediaPath === decoded) { this.applyTransform(params); return; }
+      this.clear();
+      this.mediaElement = this.createMediaElement(decoded);
+      if (!this.mediaElement) return;
+      this.container.appendChild(this.createContainers());
+      this.container.style.visibility = "visible";
+      this.applyTransform(params);
+      this.currentMediaPath = decoded;
+    }
+    clear() {
+      this.container.innerHTML = "";
+      this.container.style.visibility = "hidden";
+      this.positionContainer = this.scaleContainer = this.rotationContainer = this.mediaElement = this.currentMediaPath = null;
+    }
+    destroy() {
+      this.clear();
+      this.container = this.onMediaLoaded = this.onMediaError = null;
+    }
+  }
   </script>
 
   <!-- Widget logic (regular script, not module) -->

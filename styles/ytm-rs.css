@@ -1,4 +1,36 @@
-@import url('https://fonts.googleapis.com/css2?family=Lato:wght@400;500;700&display=swap');
+/* Lato is bundled. Google Fonts only serves 400 and 700 for this family; 500 and 600 match to those. */
+@font-face {
+  font-family: 'Lato';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('../resources/fonts/lato-400-latin-ext.woff2') format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: 'Lato';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('../resources/fonts/lato-400-latin.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: 'Lato';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url('../resources/fonts/lato-700-latin-ext.woff2') format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: 'Lato';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url('../resources/fonts/lato-700-latin.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
 
 :root {
   --text-color: #ffffff;
@@ -75,7 +107,14 @@ body {
   height: 100%;
   position: relative;
   filter: blur(var(--bg-blur));
+  will-change: filter;
 }
+
+.position-container { position: absolute; transform-origin: top left; }
+.scale-container { transform-origin: top left; }
+.rotation-container { transform-origin: center center; }
+.rotation-container img,
+.rotation-container video { display: block; object-fit: contain; }
 
 /* Main content area */
 .main-content {
@@ -498,6 +537,23 @@ braccato-lyrics {
 }
 
 /* ===== Ticker ===== */
+#tickerTitle,
+#tickerTitleL {
+  text-align: left;
+}
+
+#tickerTitle .ticker-track,
+#tickerTitleL .ticker-track,
+#tickerTitle.not-scrolling .ticker-track,
+#tickerTitleL.not-scrolling .ticker-track {
+  justify-content: flex-start;
+}
+
+#tickerTitle .ticker-item,
+#tickerTitleL .ticker-item {
+  text-align: left;
+}
+
 #tickerTitle {
   display: none;
   position: static;
@@ -689,6 +745,21 @@ braccato-lyrics {
   .album {
     width: 100%;
     white-space: normal;
+    text-align: center;
+  }
+
+  #tickerTitle,
+  #tickerTitleL {
+    text-align: center;
+  }
+
+  #tickerTitle.not-scrolling .ticker-track,
+  #tickerTitleL.not-scrolling .ticker-track {
+    justify-content: center;
+  }
+
+  #tickerTitle .ticker-item,
+  #tickerTitleL .ticker-item {
     text-align: center;
   }
 

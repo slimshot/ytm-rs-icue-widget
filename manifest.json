@@ -18,8 +18,6 @@
   "permissions": [
     { "type": "url", "domain": "127.0.0.1", "port": 26541 },
     { "type": "url", "domain": "127.0.0.1", "port": 26542 },
-    { "type": "url", "domain": "yt3.googleusercontent.com" },
-    { "type": "url", "domain": "fonts.googleapis.com" },
-    { "type": "url", "domain": "fonts.gstatic.com" }
+    { "type": "url", "domain": "yt3.googleusercontent.com" }
   ]
 }

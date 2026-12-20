@@ -11,38 +11,45 @@
 const WS_URL = 'ws://127.0.0.1:26541';
 const LYRICS_API_BASE = 'http://127.0.0.1:26542/getLyrics';
 const LRCLIB_API_BASE = 'http://127.0.0.1:26542/lrclib';
+// ytm-rs reports position in whole seconds. Braccato treats a clock step over 0.5s as a seek,
+// so ignore server updates inside this window and interpolate locally instead.
+const LYRICS_SEEK_TOLERANCE_S = 2;
+const LYRICS_CLOCK_MS = 100;
 
 // ---------------------------------------------------------------------------
-// Braccato dynamic import state (element only — no parsers package)
+// Braccato dynamic import state
+// Parsers import "fast-xml-parser", resolved by the import map to node_modules.
 // ---------------------------------------------------------------------------
 let braccatoReady = false;
-let braccatoLoadAttempted = false;
 let braccatoLoadPromise = null;
 
-async function ensureBraccato() {
-  if (braccatoReady) return true;
-  if (braccatoLoadAttempted) return false;
-  braccatoLoadAttempted = true;
-  try {
+function ensureBraccato() {
+  if (braccatoReady && window.TTMLParser && window.LRCParser) return Promise.resolve(true);
+  if (braccatoLoadPromise) return braccatoLoadPromise;
+  braccatoLoadPromise = (async function () {
     console.log('ytm-rs: loading Braccato element and parsers...');
     await import("../braccato/core/dist/element.js");
     await customElements.whenDefined('braccato-lyrics');
     const parsers = await import("../braccato/parsers/dist/index.js");
+    if (!parsers.TTMLParser || !parsers.LRCParser) {
+      throw new Error('Braccato parsers did not export TTMLParser and LRCParser');
+    }
     window.TTMLParser = parsers.TTMLParser;
     window.LRCParser = parsers.LRCParser;
     braccatoReady = true;
     console.log('ytm-rs: Braccato element and parsers loaded successfully');
-    // Re-apply any lyrics that were fetched before Braccato was ready
-    if (lyricsData && lyricsData.length > 0 && $.braccatoLyrics) {
-      $.braccatoLyrics.lyrics = lyricsData;
+    if (lyricsData && lyricsData.length > 0) {
+      publishLyrics(lyricsData);
       console.log('ytm-rs: re-applied', lyricsData.length, 'lyric lines to Braccato');
     }
     return true;
-  } catch (e) {
-    console.error('ytm-rs: Braccato load failed:', e);
+  })().catch(function (e) {
+    braccatoLoadPromise = null;
     braccatoReady = false;
-    return false;
-  }
+    console.error('ytm-rs: Braccato load failed:', e);
+    throw e;
+  });
+  return braccatoLoadPromise;
 }
 
 // ---------------------------------------------------------------------------
@@ -87,13 +94,22 @@ let lyricsTimer = null;
 let isLyricsView = false;
 let isPlaying = false;
 let position = 0;
+let positionAnchorS = 0;
+let positionAnchorAt = 0;
+let positionAnchored = false;
 let duration = 0;
 let refreshRateHz = 1;
 let showLyricsProp = true;
 let showAlbumArtProp = true;
 let tickerEnabledProp = true;
-let lyricsData = null; // array of {begin, end, text, type}
+let lyricsData = null; // Braccato lyric lines
+let appliedLyrics = null;
 let lyricsFetchingFor = null; // song key currently being fetched, to prevent duplicate calls
+let lyricsRetryTimer = null;
+let lyricsRetryCount = 0;
+let tickerDefault = null;
+let tickerLyrics = null;
+let mediaBackground = null;
 
 // ---------------------------------------------------------------------------
 // DOM element refs
@@ -177,41 +193,38 @@ function showView(viewName) {
     if (viewName === 'lyrics') {
       $.braccatoLyrics.currentTime = position;
       $.braccatoLyrics.playing = isPlaying;
-      if (lyricsData && lyricsData.length > 0) {
-        $.braccatoLyrics.lyrics = lyricsData;
-      }
+      if (lyricsData && lyricsData.length > 0) publishLyrics(lyricsData);
     }
   }
 }
 
+function ensureTickers() {
+  if (!window.TickerTracker || typeof TickerTracker.create !== 'function') return;
+  if (!tickerDefault) tickerDefault = TickerTracker.create('tickerTitle', 'tickerTrack', 'tickerText');
+  if (!tickerLyrics) tickerLyrics = TickerTracker.create('tickerTitleL', 'tickerTrackL', 'tickerTextL');
+}
+
 function updateTickerVisibility() {
-  var showDefaultTicker = !isLyricsView && tickerEnabledProp && currentSnapshot && currentSnapshot.title;
-  var showLyricsTicker = isLyricsView && tickerEnabledProp && currentSnapshot && currentSnapshot.title;
-  
+  var title = currentSnapshot && currentSnapshot.title;
+  var showDefaultTicker = !isLyricsView && tickerEnabledProp && !!title;
+  var showLyricsTicker = isLyricsView && tickerEnabledProp && !!title;
+
   if ($.title) $.title.style.display = showDefaultTicker ? 'none' : '';
   if ($.tickerTitle) $.tickerTitle.style.display = showDefaultTicker ? '' : 'none';
   if ($.titleL) $.titleL.style.display = showLyricsTicker ? 'none' : '';
   if ($.tickerTitleL) $.tickerTitleL.style.display = showLyricsTicker ? '' : 'none';
-  
+
   if ($.mainContent) {
-    if (showDefaultTicker || showLyricsTicker) {
-      $.mainContent.classList.add('ticker-visible');
-      $.mainContent.classList.remove('ticker-hidden');
-      if (!TickerTracker.isReady()) {
-        var tickerId = showDefaultTicker ? 'tickerTitle' : 'tickerTitleL';
-        var trackId = showDefaultTicker ? 'tickerTrack' : 'tickerTrackL';
-        var textId = showDefaultTicker ? 'tickerText' : 'tickerTextL';
-        TickerTracker.init(tickerId, trackId, textId);
-      } else {
-        var tickerId = showDefaultTicker ? 'tickerTitle' : 'tickerTitleL';
-        TickerTracker.setText(currentSnapshot.title);
-        TickerTracker.recalculate();
-      }
-    } else {
-      $.mainContent.classList.remove('ticker-visible');
-      $.mainContent.classList.add('ticker-hidden');
-    }
+    $.mainContent.classList.toggle('ticker-visible', showDefaultTicker || showLyricsTicker);
+    $.mainContent.classList.toggle('ticker-hidden', !(showDefaultTicker || showLyricsTicker));
   }
+
+  if (!showDefaultTicker && !showLyricsTicker) return;
+  ensureTickers();
+  var active = showLyricsTicker ? tickerLyrics : tickerDefault;
+  if (!active) return;
+  active.setText(title);
+  active.recalculate();
 }
 
 // ---------------------------------------------------------------------------
@@ -300,21 +313,57 @@ function sendCommand(cmd, value) {
 }
 
 // ---------------------------------------------------------------------------
-// Position tick (1 Hz progress bar update)
+// Playback clock
+// The socket position is whole seconds. A local clock fills in the milliseconds.
+// A server sample is applied only when it disagrees by more than LYRICS_SEEK_TOLERANCE_S,
+// or on song change / play-state change. Otherwise each sample seeks the lyrics backward.
 // ---------------------------------------------------------------------------
+function clockNow() {
+  return (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+}
+
+function readLocalPosition() {
+  if (!positionAnchored) return position;
+  if (!isPlaying) return positionAnchorS;
+  var elapsed = Math.max(0, (clockNow() - positionAnchorAt) / 1000);
+  var next = positionAnchorS + elapsed;
+  if (duration > 0 && next > duration) next = duration;
+  return next;
+}
+
+function anchorPosition(serverS) {
+  positionAnchorS = serverS;
+  positionAnchorAt = clockNow();
+  position = serverS;
+  positionAnchored = true;
+}
+
+function acceptServerPosition(serverS, force) {
+  if (!positionAnchored || force || !isPlaying) {
+    anchorPosition(serverS);
+    return true;
+  }
+  if (Math.abs(serverS - readLocalPosition()) > LYRICS_SEEK_TOLERANCE_S) {
+    anchorPosition(serverS);
+    return true;
+  }
+  return false;
+}
+
+function pushLyricsClock() {
+  if (!$.braccatoLyrics || !isLyricsView || !braccatoReady) return;
+  $.braccatoLyrics.currentTime = position;
+  $.braccatoLyrics.playing = isPlaying;
+}
+
 function schedulePositionTick() {
   clearInterval(lyricsTimer);
   lyricsTimer = setInterval(function () {
-    if (isPlaying) {
-      position++;
-      duration = currentSnapshot ? currentSnapshot.duration || 0 : 0;
-      updateProgressBar();
-      if ($.braccatoLyrics && isLyricsView && braccatoReady) {
-        $.braccatoLyrics.currentTime = position;
-        $.braccatoLyrics.playing = true;
-      }
-    }
-  }, 1000);
+    if (!isPlaying) return;
+    position = readLocalPosition();
+    updateProgressBar();
+    pushLyricsClock();
+  }, LYRICS_CLOCK_MS);
 }
 
 function updateProgressBar() {
@@ -348,6 +397,20 @@ async function fetchLyrics(song, artist, album, dur) {
   lyricsFetchingFor = currentSongKey;
 
   try {
+    try {
+      await ensureBraccato();
+    } catch (e) {
+      if (fetchKey !== currentSongKey) return;
+      scheduleLyricsRetry(song, artist, album, dur, fetchKey);
+      return;
+    }
+    if (fetchKey !== currentSongKey) return;
+    if (!window.TTMLParser || !window.LRCParser) {
+      scheduleLyricsRetry(song, artist, album, dur, fetchKey);
+      return;
+    }
+    lyricsRetryCount = 0;
+
     // 1. Try BetterLyrics first (primary source)
     var url = LYRICS_API_BASE +
       '?s=' + encodeURIComponent(song) +
@@ -384,7 +447,7 @@ async function fetchLyrics(song, artist, album, dur) {
 
     var ttml = json.ttml || '';
     console.log('ytm-rs: BetterLyrics TTML length:', ttml.length);
-    var parsed = TTMLParser ? TTMLParser.parse(ttml, Math.floor(dur || 0) * 1000) : [];
+    var parsed = window.TTMLParser.parse(ttml, Math.floor(dur || 0) * 1000);
     console.log('ytm-rs: parsed BetterLyrics lyrics lines:', parsed ? parsed.length : 0);
 
     if (parsed && parsed.length > 0) {
@@ -457,7 +520,7 @@ async function fetchLRCLib(song, artist, album, dur, fetchKey) {
     }
     console.log('ytm-rs: LRCLib selected result:', best.trackName, 'by', best.artistName,
       '(syncedLyrics length:', best.syncedLyrics.length, ')');
-    var parsed = LRCParser ? LRCParser.parse(best.syncedLyrics, Math.floor(dur || 0) * 1000) : [];
+    var parsed = window.LRCParser.parse(best.syncedLyrics, Math.floor(dur || 0) * 1000);
     console.log('ytm-rs: parsed LRCLib lyrics lines:', parsed ? parsed.length : 0);
     setLyricsData(parsed);
   } catch (e) {
@@ -470,19 +533,43 @@ async function fetchLRCLib(song, artist, album, dur, fetchKey) {
   }
 }
 
+function scheduleLyricsRetry(song, artist, album, dur, fetchKey) {
+  if (lyricsRetryTimer) return;
+  if (lyricsRetryCount >= 3) {
+    console.warn('ytm-rs: parsers still unavailable, leaving lyrics empty');
+    setLyricsData(null);
+    return;
+  }
+  lyricsRetryCount += 1;
+  var delay = 1500 * lyricsRetryCount;
+  console.warn('ytm-rs: parsers not ready, retrying lyrics in', delay, 'ms');
+  lyricsRetryTimer = setTimeout(function () {
+    lyricsRetryTimer = null;
+    if (fetchKey !== currentSongKey) return;
+    fetchLyrics(song, artist, album, dur);
+  }, delay);
+}
+
+function publishLyrics(next) {
+  if (!$.braccatoLyrics) refs();
+  if (!$.braccatoLyrics) return;
+  if (appliedLyrics === next) return;
+  if (next && currentSongKey) {
+    $.braccatoLyrics.lyricsOptions = { songKey: currentSongKey };
+  }
+  $.braccatoLyrics.lyrics = next;
+  appliedLyrics = next;
+}
+
 function setLyricsData(parsed) {
   console.log('ytm-rs: setLyricsData called, parsed:', parsed ? parsed.length : 0, 'lines');
   if (parsed && parsed.length > 0) {
     lyricsData = parsed;
-    if ($.braccatoLyrics) {
-      $.braccatoLyrics.lyrics = parsed;
-      console.log('ytm-rs: set braccatoLyrics.lyrics with', parsed.length, 'lines');
-    }
+    publishLyrics(parsed);
+    console.log('ytm-rs: set braccatoLyrics.lyrics with', parsed.length, 'lines');
   } else {
     lyricsData = null;
-    if ($.braccatoLyrics) {
-      $.braccatoLyrics.lyrics = null;
-    }
+    publishLyrics(null);
   }
 }
 
@@ -496,10 +583,8 @@ function setInstrumentalData(dur) {
     words: '(Instrumental)',
     isInstrumental: true
   }];
-  if ($.braccatoLyrics) {
-    $.braccatoLyrics.lyrics = lyricsData;
-    console.log('ytm-rs: set braccatoLyrics.lyrics to instrumental track');
-  }
+  publishLyrics(lyricsData);
+  console.log('ytm-rs: set braccatoLyrics.lyrics to instrumental track');
 }
 
 // ---------------------------------------------------------------------------
@@ -514,17 +599,26 @@ function renderSnapshot(snap) {
   var album = snap.album || '';
   var cover = snap.cover_url || null;
   var playing = !!snap.playing;
+  var wasPlaying = isPlaying;
+  var serverPos = Number(snap.position);
+  if (!Number.isFinite(serverPos) || serverPos < 0) serverPos = 0;
 
   isPlaying = playing;
-  position = snap.position || 0;
   duration = snap.duration || 0;
 
   var songKey = title + '|' + artist;
-  if (songKey && songKey !== currentSongKey) {
+  var songChanged = !!(songKey && songKey !== currentSongKey);
+  if (songChanged) {
+    positionAnchored = false;
     console.log('ytm-rs: song changed, title:', title, 'artist:', artist);
     currentSongKey = songKey;
-    if ($.braccatoLyrics) $.braccatoLyrics.lyrics = null;
+    lyricsRetryCount = 0;
+    if (lyricsRetryTimer) {
+      clearTimeout(lyricsRetryTimer);
+      lyricsRetryTimer = null;
+    }
     lyricsData = null;
+    publishLyrics(null);
     fetchLyrics(title, artist, album, duration);
   } else if (!title && !artist) {
     console.log('ytm-rs: snapshot has no song data');
@@ -558,8 +652,6 @@ function renderSnapshot(snap) {
 
   if ($.title) $.title.textContent = title;
   if ($.titleL) $.titleL.textContent = title;
-
-  if ($.tickerTitle) $.tickerTitle.textContent = title;
   updateTickerVisibility();
 
   if ($.artist) $.artist.textContent = artist;
@@ -567,13 +659,13 @@ function renderSnapshot(snap) {
   if ($.album) $.album.textContent = album;
   if ($.albumL) $.albumL.textContent = album;
 
+  var snapped = acceptServerPosition(serverPos, songChanged || wasPlaying !== isPlaying);
+  position = readLocalPosition();
+
   updatePlayPauseButton(playing);
   updateProgressBar();
 
-  if ($.braccatoLyrics && isLyricsView) {
-    $.braccatoLyrics.currentTime = position;
-    $.braccatoLyrics.playing = playing;
-  }
+  if (snapped || !isPlaying) pushLyricsClock();
 
   showState('content');
   showView(isLyricsView ? 'lyrics' : 'default');
@@ -590,7 +682,7 @@ function updatePlayPauseButton(playing) {
       if (svg) svg.innerHTML = '<path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/>';
     } else {
       btn.classList.remove('playing');
-      if (svg) svg.innerHTML = '<path d="M8 5v14l11-7z"/></svg>';
+      if (svg) svg.innerHTML = '<path d="M8 5v14l11-7z"/>';
     }
   });
 }
@@ -677,6 +769,70 @@ function onIcueDataUpdated() {
   if (currentSnapshot) renderSnapshot(currentSnapshot);
 }
 
+function resolveMediaPath(value) {
+  if (!value) return '';
+  if (typeof value === 'string') return value;
+  if (value.pathToAsset) return value.pathToAsset;
+  if (value.path) return value.path;
+  if (value.value) return value.value;
+  return '';
+}
+
+function normalizeMediaConfig(rawMedia) {
+  var mediaPath = resolveMediaPath(rawMedia);
+  if (!mediaPath) return null;
+  var base = (rawMedia && typeof rawMedia === 'object') ? rawMedia : {};
+  return {
+    path: base.pathToAsset || mediaPath,
+    baseWidth: Number(base.baseWidth) || Number(base.baseSizeX) || 0,
+    baseHeight: Number(base.baseHeight) || Number(base.baseSizeY) || 0,
+    scale: Number.isFinite(Number(base.scale)) ? Number(base.scale) : 1,
+    positionX: Number(base.positionX) || 0,
+    positionY: Number(base.positionY) || 0,
+    angle: Number(base.angle) || 0
+  };
+}
+
+function createMediaBackgroundComponent(container) {
+  if (!container) return { clear: function () {}, loadMedia: function () {} };
+  if (typeof MediaViewer === 'function') {
+    var viewer = new MediaViewer({
+      container: container,
+      onMediaLoaded: function () {},
+      onMediaError: function (e) { console.error('ytm-rs: media background error:', e); }
+    });
+    return {
+      clear: function () { viewer.clear(); },
+      loadMedia: function (config) { viewer.loadMedia(config); }
+    };
+  }
+  return {
+    clear: function () {
+      container.style.backgroundImage = '';
+      container.style.visibility = 'hidden';
+    },
+    loadMedia: function (config) {
+      var p = config && config.path ? config.path : resolveMediaPath(config);
+      if (!p) {
+        container.style.backgroundImage = '';
+        container.style.visibility = 'hidden';
+        return;
+      }
+      container.style.backgroundImage = "url('" + String(p).replace(/\\/g, '\\\\').replace(/'/g, "\\'") + "')";
+      container.style.backgroundRepeat = 'no-repeat';
+      container.style.backgroundSize = 'cover';
+      container.style.backgroundPosition = 'center';
+      container.style.visibility = 'visible';
+    }
+  };
+}
+
+function ensureMediaBackground() {
+  if (mediaBackground) return mediaBackground;
+  mediaBackground = createMediaBackgroundComponent(document.getElementById('media-background'));
+  return mediaBackground;
+}
+
 function applyStyles() {
   var root = document.documentElement;
   var tc = getIcueProperty('textColor');
@@ -685,6 +841,13 @@ function applyStyles() {
   root.style.setProperty('--text-color', (typeof tc === 'string' && tc) ? tc : '#ffffff');
   root.style.setProperty('--accent-color', (typeof ac === 'string' && ac) ? ac : '#4a90e2');
   root.style.setProperty('--bg-color', (typeof bgc === 'string' && bgc) ? bgc : '#000000');
+  root.style.setProperty('--bg-blur', clampRange(getIcueProperty('glassBlur'), 0, 30, 0) + 'px');
+  root.style.setProperty('--bg-opacity', String(clampRange(getIcueProperty('transparency'), 0, 100, 100) / 100));
+
+  var viewer = ensureMediaBackground();
+  var mediaConfig = normalizeMediaConfig(getIcueProperty('backgroundMedia'));
+  if (!mediaConfig) viewer.clear();
+  else viewer.loadMedia(mediaConfig);
 }
 
 // ---------------------------------------------------------------------------
