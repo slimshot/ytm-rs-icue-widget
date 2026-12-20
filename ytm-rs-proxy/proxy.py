@@ -41,13 +41,10 @@ WS_PROXY_HOST = "127.0.0.1"
 WS_PROXY_PORT = 26541
 WS_TARGET_URL = "ws://127.0.0.1:26540"
 
-# ---- HTTP proxy (LRCLib) ----
+# ---- HTTP proxy (BetterLyrics) ----
 HTTP_PROXY_HOST = "127.0.0.1"
 HTTP_PROXY_PORT = 26542
-LRCLIB_TARGET_BASE = "https://lrclib.net/api/search"
-
-# ---- HTTP proxy (Unison) ----
-UNISON_TARGET_BASE = "https://unison.betterlyrics.org/lyrics"
+HTTP_TARGET_BASE = "https://api.betterlyrics.org"
 
 # ---- HTTP proxy (LRCLib) ----
 LRCLIB_TARGET_BASE = "https://lrclib.net/api/search"
@@ -84,20 +81,15 @@ async def ws_proxy_handler(websocket):
 
 
 class LyricsHTTPHandler(http.server.BaseHTTPRequestHandler):
-    """Forward GET /lrclib?... and /unison?... to upstream APIs with CORS headers."""
+    """Forward GET /getLyrics?... and /lrclib?... to upstream APIs with CORS headers."""
 
     def do_GET(self):
         if self.path.startswith('/lrclib'):
             target_url = LRCLIB_TARGET_BASE + self.path[len('/lrclib'):]
             log.info("HTTP proxy (lrclib): %s -> %s", self.path, target_url)
-        elif self.path.startswith('/unison'):
-            target_url = UNISON_TARGET_BASE + self.path[len('/unison'):]
-            log.info("HTTP proxy (unison): %s -> %s", self.path, target_url)
         else:
-            self.send_response(404)
-            self.send_header("Access-Control-Allow-Origin", "*")
-            self.end_headers()
-            return
+            target_url = HTTP_TARGET_BASE + self.path
+            log.info("HTTP proxy (betterlyrics): %s -> %s", self.path, target_url)
         try:
             req = urllib.request.Request(target_url, headers={
                 "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
