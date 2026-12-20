@@ -778,12 +778,14 @@ function updatePlayPauseButton(playing) {
   var btns = [$.btnPlayPause, $.btnPlayPauseL];
   btns.forEach(function (btn) {
     if (!btn) return;
+    var img = btn.querySelector('img');
+    var svg = btn.querySelector('svg');
     if (playing) {
-      btn.textContent = '||';
       btn.classList.add('playing');
+      if (svg) svg.innerHTML = '<path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/>';
     } else {
-      btn.textContent = '&gt;';
       btn.classList.remove('playing');
+      if (svg) svg.innerHTML = '<path d="M8 5v14l11-7z"/></svg>';
     }
   });
 }
@@ -827,8 +829,10 @@ function toggleLyrics() {
   if (!showLyricsProp) return;
   if (isLyricsView) {
     showView('default');
+    if ($.btnLyrics) $.btnLyrics.classList.remove('lyrics-active');
   } else {
     showView('lyrics');
+    if ($.btnLyrics) $.btnLyrics.classList.add('lyrics-active');
     if (currentSnapshot && currentSnapshot.title && currentSnapshot.artist) {
       if (!lyricsData || lyricsData.length === 0) {
         fetchLyrics(currentSnapshot.title, currentSnapshot.artist, currentSnapshot.album || '', currentSnapshot.duration || 0);

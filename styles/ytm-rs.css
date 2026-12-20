@@ -310,6 +310,12 @@ body {
   transition: background 0.2s ease, transform 0.1s ease;
 }
 
+.control-btn svg {
+  width: calc(var(--layout-unit) * 4);
+  height: calc(var(--layout-unit) * 4);
+  fill: currentColor;
+}
+
 .control-btn:hover {
   background: var(--accent-color);
   color: #000000;
@@ -320,6 +326,11 @@ body {
 }
 
 .control-btn.playing {
+  background: var(--accent-color);
+  color: #000000;
+}
+
+.control-btn.lyrics-active {
   background: var(--accent-color);
   color: #000000;
 }
