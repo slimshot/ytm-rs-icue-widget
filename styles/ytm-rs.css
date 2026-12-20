@@ -54,6 +54,7 @@
 
   --btn-size: calc(var(--layout-unit) * 10);
   --btn-size-compact: calc(var(--layout-unit) * 8);
+  --icon-size: calc(var(--layout-unit) * 4);
 
   --album-size: calc(var(--layout-unit) * 42);
   --album-size-compact: calc(var(--layout-unit) * 20);
@@ -350,8 +351,8 @@ body {
 }
 
 .control-btn svg {
-  width: calc(var(--layout-unit) * 4);
-  height: calc(var(--layout-unit) * 4);
+  width: var(--icon-size);
+  height: var(--icon-size);
   fill: currentColor;
 }
 
@@ -586,23 +587,40 @@ braccato-lyrics {
 
 /* ===== Responsive: Xeneon Edge exact slot sizes ===== */
 
-/* S-H (840x344, aspect ~2.44, height <= 400px) */
+/* S-H (840x344, aspect ~2.44, height <= 400px).
+   vmin is the short side, so the shared scale makes type and touch targets too small here. */
 @media (min-aspect-ratio: 2.2) and (max-height: 400px) {
   .widget-root {
-    --font-hero: calc(var(--layout-unit) * 13);
-    --font-secondary: calc(var(--layout-unit) * 5.5);
-    --font-label: calc(var(--layout-unit) * 3.5);
-    --btn-size: calc(var(--layout-unit) * 8.5);
-    --btn-size-compact: calc(var(--layout-unit) * 6.5);
-    --album-size: calc(var(--layout-unit) * 44);
-    --album-size-lyrics: calc(var(--layout-unit) * 20);
-    --space-pad: calc(var(--layout-unit) * 3);
+    --font-hero: calc(var(--layout-unit) * 12);
+    --font-secondary: calc(var(--layout-unit) * 8);
+    --font-label: calc(var(--layout-unit) * 5.2);
+    --btn-size: calc(var(--layout-unit) * 15);
+    --btn-size-compact: calc(var(--layout-unit) * 11);
+    --icon-size: calc(var(--layout-unit) * 7);
+    --album-size: calc(var(--layout-unit) * 42);
+    --album-size-lyrics: calc(var(--layout-unit) * 22);
+    --space-pad: calc(var(--layout-unit) * 3.5);
+  }
+
+  .controls-section {
+    gap: calc(var(--layout-unit) * 3.2);
+  }
+
+  .progress-bar {
+    height: calc(var(--layout-unit) * 2.6);
   }
 
   .lyrics-left {
     flex: 0 0 38%;
     gap: calc(var(--layout-unit) * 1);
     padding-right: calc(var(--layout-unit) * 2.5);
+    text-align: center;
+  }
+
+  .song-info-compact {
+    width: 100%;
+    min-width: 0;
+    align-self: stretch;
   }
 
   .lyrics-view #albumArtContainerL {
@@ -610,13 +628,42 @@ braccato-lyrics {
     max-width: min(var(--album-size-lyrics), 100%);
   }
 
+  .song-info-compact,
+  #tickerTitleL,
+  #tickerTitleL .ticker-item {
+    text-align: center;
+  }
+
+  #tickerTitleL.not-scrolling .ticker-track {
+    justify-content: center;
+  }
+
   .title-compact {
-    font-size: calc(var(--layout-unit) * 5);
+    font-size: calc(var(--layout-unit) * 11);
+  }
+
+  .artist-compact {
+    font-size: var(--font-secondary);
+  }
+
+  .album-compact,
+  .progress-times-compact {
+    font-size: var(--font-label);
+  }
+
+  .progress-bar-compact {
+    height: calc(var(--layout-unit) * 2.6);
   }
 
   .controls-section-compact {
     flex-wrap: nowrap;
     margin-top: calc(var(--layout-unit) * 0.75);
+    gap: calc(var(--layout-unit) * 2.4);
+  }
+
+  .controls-section-compact .control-btn {
+    width: var(--btn-size);
+    height: var(--btn-size);
   }
 }
 

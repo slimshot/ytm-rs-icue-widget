@@ -246,6 +246,16 @@
   #tickerTitle .ticker-item {
     font-size: calc(var(--layout-unit) * 7);
   }
+  @media (min-aspect-ratio: 2.2) and (max-height: 400px) {
+    #tickerTitle,
+    #tickerTitle .ticker-item {
+      font-size: calc(var(--layout-unit) * 11);
+    }
+    #tickerTitleL,
+    #tickerTitleL .ticker-item {
+      font-size: calc(var(--layout-unit) * 11);
+    }
+  }
   </style>
 
   <!-- TickerTracker JS: one instance per ticker, so lyrics and default views scroll independently -->
