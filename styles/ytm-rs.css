@@ -761,3 +761,12 @@ braccato-lyrics::-webkit-scrollbar {
   height: 0;
   display: none;
 }
+
+/* Secondary / background lyrics lines (fallback renderer) */
+.lyrics-background {
+  font-size: calc(var(--layout-unit) * 2.5);
+  opacity: 0.5;
+  font-style: italic;
+  margin-top: calc(var(--layout-unit) * 0.5);
+  margin-left: calc(var(--layout-unit) * 1);
+}
