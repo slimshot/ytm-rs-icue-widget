@@ -833,6 +833,7 @@ function toggleLyrics() {
     if ($.btnHideLyrics) $.btnHideLyrics.classList.remove('lyrics-active');
   } else {
     showView('lyrics');
+    if ($.btnLyrics) $.btnLyrics.classList.add('lyrics-active');
     if ($.btnHideLyrics) $.btnHideLyrics.classList.add('lyrics-active');
     if (currentSnapshot && currentSnapshot.title && currentSnapshot.artist) {
       if (!lyricsData || lyricsData.length === 0) {

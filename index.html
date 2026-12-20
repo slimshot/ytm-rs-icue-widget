@@ -83,7 +83,6 @@
               <div class="album" id="album"></div>
             </div>
           </div>
-          <!-- Footer: pinned to bottom -->
           <div class="footer" id="footer">
             <div class="progress-section">
               <div class="progress-times">
@@ -153,7 +152,7 @@
               <button class="control-btn" id="btnNextL" title="Next">
                 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6z"/></svg>
               </button>
-              <button class="control-btn" id="btnHideLyrics" title="Hide Lyrics" lyrics-active="true">
+              <button class="control-btn" id="btnHideLyrics" title="Hide Lyrics">
                 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><path d="M4 5h16v2H4V5zm0 4h16v2H4V9zm0 4h12v2H4v-2zm0 4h8v2H4v-2z"/></svg>
               </button>
             </div>
@@ -163,6 +162,10 @@
               <div class="lyrics-title">Lyrics</div>
             </div>
             <braccato-lyrics id="braccatoLyrics"></braccato-lyrics>
+            <div id="lyricsFallback" style="display:none;">
+              <div id="lyricsDisplay"></div>
+              <div id="lyricsPlaceholder">No lyrics available</div>
+            </div>
           </div>
         </div>
       </div>
@@ -221,23 +224,23 @@
   @keyframes ticker-scroll { 0% { transform: translateX(0); } 100% { transform: translateX(calc(var(--shift) * -1)); } }
   .not-scrolling .ticker-track { animation: none; transform: none; justify-content: center; width: 100%; }
   .not-scrolling .ticker-item { text-align: center; }
-  /* Widget-specific ticker overrides */
-  #tickerTitle, #tickerTitleL {
-    display: none;
-    position: static;
-    width: 100%;
-    max-width: 100%;
-    top: auto;
-    left: auto;
-    transform: none;
-    margin-top: calc(var(--layout-unit) * 1);
-  }
-  .ticker-visible #tickerTitle { display: block; }
-  .ticker-hidden #title { display: block; }
-  .ticker-visible #title { display: none; }
-  .ticker-visible #tickerTitleL { display: block; }
-  .ticker-hidden #titleL { display: block; }
-  .ticker-visible #titleL { display: none; }
+  /* Widget-specific ticker overrides for song-info placement */
+#tickerTitle {
+  width: 100%;
+  max-width: 100%;
+  --view-max-width: 100%;
+  position: static;
+  top: auto;
+  left: auto;
+  transform: none;
+  margin-top: 0;                      /* was 1 * layout-unit */
+  font-size: calc(var(--layout-unit) * 7);
+}
+
+#tickerTitle .ticker-item {
+  font-size: calc(var(--layout-unit) * 7);
+  line-height: 1.08;                  /* match .title */
+}
   </style>
 
   <!-- TickerTracker JS -->
@@ -322,6 +325,21 @@
     }
     return { init, setText, getText, recalculate, setVerticalAlign, isReady, destroy };
   })();
+  </script>
+
+  <!-- Inline error handler — ensures the widget renders even if the main script fails -->
+  <script>
+  window.onerror = function(msg, url, line) {
+    console.error('ytm-rs: global script error:', msg, url, line);
+    // Try to show content state so the widget isn't blank
+    try {
+      var loading = document.getElementById('stateLoading');
+      var content = document.getElementById('stateContent');
+      if (loading) loading.classList.remove('visible');
+      if (content) content.classList.add('visible');
+    } catch(e) {}
+    return true;
+  };
   </script>
 
   <!-- Widget logic (regular script, not module) -->
