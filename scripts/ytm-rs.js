@@ -830,9 +830,10 @@ function toggleLyrics() {
   if (isLyricsView) {
     showView('default');
     if ($.btnLyrics) $.btnLyrics.classList.remove('lyrics-active');
+    if ($.btnHideLyrics) $.btnHideLyrics.classList.remove('lyrics-active');
   } else {
     showView('lyrics');
-    if ($.btnLyrics) $.btnLyrics.classList.add('lyrics-active');
+    if ($.btnHideLyrics) $.btnHideLyrics.classList.add('lyrics-active');
     if (currentSnapshot && currentSnapshot.title && currentSnapshot.artist) {
       if (!lyricsData || lyricsData.length === 0) {
         fetchLyrics(currentSnapshot.title, currentSnapshot.artist, currentSnapshot.album || '', currentSnapshot.duration || 0);
