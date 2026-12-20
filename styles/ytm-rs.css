@@ -690,7 +690,7 @@ braccato-lyrics {
     --font-secondary: calc(var(--layout-unit) * 7);
     --font-label: calc(var(--layout-unit) * 4);
     --album-size: calc(var(--layout-unit) * 56);
-    --album-size-lyrics: calc(var(--layout-unit) * 24);
+    --album-size-lyrics: calc(var(--layout-unit) * 42);
     --btn-size: calc(var(--layout-unit) * 10);
     --btn-size-compact: calc(var(--layout-unit) * 7.5);
   }
@@ -701,7 +701,15 @@ braccato-lyrics {
   }
 
   .lyrics-view #albumArtContainerL {
-    max-height: 32vh;
+    width: var(--album-size-lyrics);
+    height: var(--album-size-lyrics);
+    max-width: 100%;
+    max-height: none;
+  }
+
+  .controls-section-compact .control-btn {
+    width: var(--btn-size);
+    height: var(--btn-size);
   }
 
   .controls-section { gap: calc(var(--layout-unit) * 3); }
