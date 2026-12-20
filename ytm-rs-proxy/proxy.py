@@ -1,7 +1,7 @@
 """
 ytm-rs WebSocket + BetterLyrics + LRCLib HTTP proxy for iCUE widget.
 
-Three services run in this process:
+Four services run in this process:
 
 1. WebSocket proxy on ws://127.0.0.1:26541 -> ws://127.0.0.1:26540 (ytm-rs)
    ytm-rs rejects WebSocket handshakes that include an `Origin` header
@@ -15,8 +15,11 @@ Three services run in this process:
    browsers block direct fetch() calls from origin 'null'. This proxy
    forwards the request server-side and adds the CORS header.
 
-3. HTTP proxy on http://127.0.0.1:26542/lrclib?... -> https://lrclib.net/api/search?...
-   LRCLib is used as a fallback when Better Lyrics has no lyrics for a song.
+3. HTTP proxy on http://127.0.0.1:26542/unison/... -> https://unison.betterlyrics.org/...
+   Unison is the first lyrics source. A video id lookup is /lyrics?v=<id>.
+
+4. HTTP proxy on http://127.0.0.1:26542/lrclib?... -> https://lrclib.net/api/search?...
+   LRCLib is the last fallback when Unison and Better Lyrics have no lyrics.
 
 Requires:  pip install websockets
 Run:       python proxy.py
@@ -45,6 +48,9 @@ WS_TARGET_URL = "ws://127.0.0.1:26540"
 HTTP_PROXY_HOST = "127.0.0.1"
 HTTP_PROXY_PORT = 26542
 HTTP_TARGET_BASE = "https://api.betterlyrics.org"
+
+# ---- HTTP proxy (Unison) ----
+UNISON_TARGET_BASE = "https://unison.betterlyrics.org"
 
 # ---- HTTP proxy (LRCLib) ----
 LRCLIB_TARGET_BASE = "https://lrclib.net/api/search"
@@ -81,25 +87,29 @@ async def ws_proxy_handler(websocket):
 
 
 class LyricsHTTPHandler(http.server.BaseHTTPRequestHandler):
-    """Forward GET /getLyrics?... and /lrclib?... to upstream APIs with CORS headers."""
+    """Forward lyrics GETs to Unison, Better Lyrics, and LRCLib with CORS headers."""
 
     def do_GET(self):
+        headers = {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                          "AppleWebKit/537.36 (KHTML, like Gecko) "
+                          "Chrome/130.0.0.0 Safari/537.36",
+            "Accept": "application/json, text/plain, */*",
+            "Accept-Language": "en-US,en;q=0.9",
+        }
         if self.path.startswith('/lrclib'):
             target_url = LRCLIB_TARGET_BASE + self.path[len('/lrclib'):]
             log.info("HTTP proxy (lrclib): %s -> %s", self.path, target_url)
+        elif self.path.startswith('/unison'):
+            target_url = UNISON_TARGET_BASE + self.path[len('/unison'):]
+            log.info("HTTP proxy (unison): %s -> %s", self.path, target_url)
         else:
             target_url = HTTP_TARGET_BASE + self.path
+            headers["Referer"] = "https://better-lyrics.boidu.dev/"
+            headers["Origin"] = "https://better-lyrics.boidu.dev"
             log.info("HTTP proxy (betterlyrics): %s -> %s", self.path, target_url)
         try:
-            req = urllib.request.Request(target_url, headers={
-                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                              "AppleWebKit/537.36 (KHTML, like Gecko) "
-                              "Chrome/130.0.0.0 Safari/537.36",
-                "Accept": "application/json, text/plain, */*",
-                "Accept-Language": "en-US,en;q=0.9",
-                "Referer": "https://better-lyrics.boidu.dev/",
-                "Origin": "https://better-lyrics.boidu.dev",
-            })
+            req = urllib.request.Request(target_url, headers=headers)
             with urllib.request.urlopen(req, timeout=15) as resp:
                 data = resp.read()
                 self.send_response(resp.status)
@@ -140,6 +150,7 @@ class LyricsHTTPHandler(http.server.BaseHTTPRequestHandler):
 def run_http_proxy():
     server = http.server.HTTPServer((HTTP_PROXY_HOST, HTTP_PROXY_PORT), LyricsHTTPHandler)
     log.info("HTTP proxy listening on http://%s:%d", HTTP_PROXY_HOST, HTTP_PROXY_PORT)
+    log.info("Forwarding /unison to %s", UNISON_TARGET_BASE)
     log.info("Forwarding /getLyrics to %s", HTTP_TARGET_BASE)
     log.info("Forwarding /lrclib to %s", LRCLIB_TARGET_BASE)
     server.serve_forever()

@@ -9,6 +9,7 @@
 // Configuration
 // ---------------------------------------------------------------------------
 const WS_URL = 'ws://127.0.0.1:26541';
+const UNISON_API_BASE = 'http://127.0.0.1:26542/unison/lyrics';
 const LYRICS_API_BASE = 'http://127.0.0.1:26542/getLyrics';
 const LRCLIB_API_BASE = 'http://127.0.0.1:26542/lrclib';
 // ytm-rs reports position in whole seconds. Braccato treats a clock step over 0.5s as a seek,
@@ -89,6 +90,7 @@ let wsConnected = false;
 let wsEverConnected = false;
 let wsReconnectTimer = null;
 let currentSongKey = null;
+let currentVideoId = '';
 let currentSnapshot = null;
 let lyricsTimer = null;
 let isLyricsView = false;
@@ -158,7 +160,11 @@ function refs() {
     tickerTitle: document.getElementById('tickerTitle'),
     mainContent: document.getElementById('mainContent'),
     lyricsDisplay: document.getElementById('lyricsDisplay'),
-    lyricsPlaceholder: document.getElementById('lyricsPlaceholder')
+    lyricsPlaceholder: document.getElementById('lyricsPlaceholder'),
+    lyricsCredit: document.getElementById('lyricsCredit'),
+    creditUnison: document.getElementById('creditUnison'),
+    creditSep: document.getElementById('creditSep'),
+    creditSubmitter: document.getElementById('creditSubmitter')
   };
 }
 
@@ -376,10 +382,61 @@ function updateProgressBar() {
   if ($.durationL) $.durationL.textContent = formatTime(duration);
 }
 
+function label(key) {
+  if (typeof tr === 'function') {
+    try {
+      var value = tr(key);
+      if (value) return value;
+    } catch (e) {}
+  }
+  return key;
+}
+
+function openLink(url) {
+  if (!url) return;
+  if (window.plugins && window.plugins.Linkprovider && typeof pluginLinkprovider_initialized !== 'undefined' && pluginLinkprovider_initialized) {
+    window.plugins.Linkprovider.open(url);
+    return;
+  }
+  window.open(url, '_blank');
+}
+
+function setLyricsCredit(credit) {
+  if (!$.lyricsCredit) refs();
+  if (!$.lyricsCredit) return;
+  if (!credit || credit.source !== 'unison') {
+    $.lyricsCredit.hidden = true;
+    $.lyricsCredit.removeAttribute('data-song');
+    $.lyricsCredit.removeAttribute('data-curator');
+    return;
+  }
+  if ($.creditUnison) $.creditUnison.textContent = label('Lyrics from Unison');
+  var name = credit.submitterName || '';
+  if ($.creditSubmitter) {
+    $.creditSubmitter.textContent = name ? label('submitted by') + ' ' + name : '';
+    $.creditSubmitter.hidden = !name;
+  }
+  if ($.creditSep) $.creditSep.hidden = !name;
+  $.lyricsCredit.dataset.song = credit.videoId
+    ? 'https://unison.betterlyrics.org/song/' + encodeURIComponent(credit.videoId)
+    : 'https://unison.betterlyrics.org/';
+  $.lyricsCredit.dataset.curator = credit.submitterId
+    ? 'https://unison.betterlyrics.org/curator/' + encodeURIComponent(credit.submitterId)
+    : '';
+  $.lyricsCredit.hidden = false;
+  placeLyricsCredit();
+}
+
+function placeLyricsCredit() {
+  if (!$.lyricsCredit || $.lyricsCredit.hidden || !$.braccatoLyrics) return;
+  var container = $.braccatoLyrics.querySelector('.blyrics-container') || $.braccatoLyrics;
+  container.appendChild($.lyricsCredit);
+}
+
 // ---------------------------------------------------------------------------
-// BetterLyrics API (primary) + LRCLib fallback
+// Lyrics: Unison TTML, then BetterLyrics TTML, then LRCLib LRC
 // ---------------------------------------------------------------------------
-async function fetchLyrics(song, artist, album, dur) {
+async function fetchLyrics(song, artist, album, dur, videoId) {
   if (!song || !artist) {
     console.log('ytm-rs: fetchLyrics skipped — missing song or artist');
     return;
@@ -401,22 +458,26 @@ async function fetchLyrics(song, artist, album, dur) {
       await ensureBraccato();
     } catch (e) {
       if (fetchKey !== currentSongKey) return;
-      scheduleLyricsRetry(song, artist, album, dur, fetchKey);
+      scheduleLyricsRetry(song, artist, album, dur, videoId, fetchKey);
       return;
     }
     if (fetchKey !== currentSongKey) return;
     if (!window.TTMLParser || !window.LRCParser) {
-      scheduleLyricsRetry(song, artist, album, dur, fetchKey);
+      scheduleLyricsRetry(song, artist, album, dur, videoId, fetchKey);
       return;
     }
     lyricsRetryCount = 0;
 
-    // 1. Try BetterLyrics first (primary source)
+    if (await fetchUnison(videoId, dur, fetchKey)) return;
+    if (fetchKey !== currentSongKey) return;
+
+    // 2. BetterLyrics TTML. v links this video so the cache can be revalidated.
     var url = LYRICS_API_BASE +
       '?s=' + encodeURIComponent(song) +
       '&a=' + encodeURIComponent(artist) +
       '&al=' + encodeURIComponent(album || '') +
-      '&d=' + Math.floor(dur || 0);
+      '&d=' + Math.floor(dur || 0) +
+      (videoId ? '&v=' + encodeURIComponent(videoId) : '');
     console.log('ytm-rs: BetterLyrics URL:', url);
 
     var res = await fetch(url);
@@ -428,6 +489,7 @@ async function fetchLyrics(song, artist, album, dur) {
 
     if (res.status === 404) {
       console.log('ytm-rs: BetterLyrics returned 404 — falling back to LRCLib');
+      setLyricsCredit(null);
       await fetchLRCLib(song, artist, album, dur, fetchKey);
       return;
     }
@@ -441,6 +503,7 @@ async function fetchLyrics(song, artist, album, dur) {
       json = JSON.parse(text);
     } catch (e) {
       console.warn('ytm-rs: BetterLyrics response is not valid JSON:', e);
+      setLyricsCredit(null);
       await fetchLRCLib(song, artist, album, dur, fetchKey);
       return;
     }
@@ -451,12 +514,13 @@ async function fetchLyrics(song, artist, album, dur) {
     console.log('ytm-rs: parsed BetterLyrics lyrics lines:', parsed ? parsed.length : 0);
 
     if (parsed && parsed.length > 0) {
+      setLyricsCredit(null);
       setLyricsData(parsed);
       return;
     }
 
-    // BetterLyrics returned 200 but no parsed lines — fall back to LRCLib
     console.log('ytm-rs: BetterLyrics returned no lyrics — falling back to LRCLib');
+    setLyricsCredit(null);
     await fetchLRCLib(song, artist, album, dur, fetchKey);
   } catch (e) {
     if (fetchKey !== currentSongKey) {
@@ -464,6 +528,7 @@ async function fetchLyrics(song, artist, album, dur) {
       return;
     }
     console.warn('ytm-rs: BetterLyrics fetch failed, falling back to LRCLib:', e);
+    setLyricsCredit(null);
     await fetchLRCLib(song, artist, album, dur, fetchKey);
   } finally {
     // Clear the in-progress flag only if we're still fetching for the same song
@@ -471,6 +536,42 @@ async function fetchLyrics(song, artist, album, dur) {
     if (lyricsFetchingFor === currentSongKey) {
       lyricsFetchingFor = null;
     }
+  }
+}
+
+async function fetchUnison(videoId, dur, fetchKey) {
+  if (!videoId) return false;
+  var url = UNISON_API_BASE + '?v=' + encodeURIComponent(videoId);
+  console.log('ytm-rs: Unison URL:', url);
+  try {
+    var res = await fetch(url);
+    if (fetchKey !== currentSongKey) return true;
+    console.log('ytm-rs: Unison response status:', res.status);
+    if (res.status === 404) return false;
+    if (!res.ok) return false;
+    var body = await res.json();
+    if (fetchKey !== currentSongKey) return true;
+    if (!body || body.success !== true || !body.data || !body.data.lyrics) return false;
+    if (body.data.format !== 'ttml') {
+      console.log('ytm-rs: Unison format is', body.data.format, '— not TTML, falling through');
+      return false;
+    }
+    var parsed = window.TTMLParser.parse(body.data.lyrics, Math.floor(dur || 0) * 1000);
+    console.log('ytm-rs: parsed Unison lyrics lines:', parsed ? parsed.length : 0);
+    if (!parsed || !parsed.length) return false;
+    var submitter = body.data.submitter || {};
+    setLyricsCredit({
+      source: 'unison',
+      videoId: body.data.videoId || videoId,
+      submitterName: submitter.displayName || '',
+      submitterId: submitter.keyId || ''
+    });
+    setLyricsData(parsed);
+    return true;
+  } catch (e) {
+    if (fetchKey !== currentSongKey) return true;
+    console.warn('ytm-rs: Unison fetch failed, falling through:', e);
+    return false;
   }
 }
 
@@ -533,7 +634,7 @@ async function fetchLRCLib(song, artist, album, dur, fetchKey) {
   }
 }
 
-function scheduleLyricsRetry(song, artist, album, dur, fetchKey) {
+function scheduleLyricsRetry(song, artist, album, dur, videoId, fetchKey) {
   if (lyricsRetryTimer) return;
   if (lyricsRetryCount >= 3) {
     console.warn('ytm-rs: parsers still unavailable, leaving lyrics empty');
@@ -546,7 +647,7 @@ function scheduleLyricsRetry(song, artist, album, dur, fetchKey) {
   lyricsRetryTimer = setTimeout(function () {
     lyricsRetryTimer = null;
     if (fetchKey !== currentSongKey) return;
-    fetchLyrics(song, artist, album, dur);
+    fetchLyrics(song, artist, album, dur, videoId);
   }, delay);
 }
 
@@ -559,6 +660,7 @@ function publishLyrics(next) {
   }
   $.braccatoLyrics.lyrics = next;
   appliedLyrics = next;
+  placeLyricsCredit();
 }
 
 function setLyricsData(parsed) {
@@ -606,7 +708,9 @@ function renderSnapshot(snap) {
   isPlaying = playing;
   duration = snap.duration || 0;
 
-  var songKey = title + '|' + artist;
+  var videoId = snap.id || '';
+  currentVideoId = videoId;
+  var songKey = videoId + '|' + title + '|' + artist;
   var songChanged = !!(songKey && songKey !== currentSongKey);
   if (songChanged) {
     positionAnchored = false;
@@ -619,7 +723,8 @@ function renderSnapshot(snap) {
     }
     lyricsData = null;
     publishLyrics(null);
-    fetchLyrics(title, artist, album, duration);
+    setLyricsCredit(null);
+    fetchLyrics(title, artist, album, duration, videoId);
   } else if (!title && !artist) {
     console.log('ytm-rs: snapshot has no song data');
   } else {
@@ -720,6 +825,16 @@ function bindControls() {
 
   if ($.btnLyrics) $.btnLyrics.addEventListener('click', toggleLyrics);
   if ($.btnHideLyrics) $.btnHideLyrics.addEventListener('click', toggleLyrics);
+  if ($.creditUnison) {
+    $.creditUnison.addEventListener('click', function () {
+      openLink($.lyricsCredit && $.lyricsCredit.dataset.song);
+    });
+  }
+  if ($.creditSubmitter) {
+    $.creditSubmitter.addEventListener('click', function () {
+      openLink($.lyricsCredit && $.lyricsCredit.dataset.curator);
+    });
+  }
 }
 
 function toggleLyrics() {
@@ -734,7 +849,7 @@ function toggleLyrics() {
     if ($.btnHideLyrics) $.btnHideLyrics.classList.add('lyrics-active');
     if (currentSnapshot && currentSnapshot.title && currentSnapshot.artist) {
       if (!lyricsData || lyricsData.length === 0) {
-        fetchLyrics(currentSnapshot.title, currentSnapshot.artist, currentSnapshot.album || '', currentSnapshot.duration || 0);
+        fetchLyrics(currentSnapshot.title, currentSnapshot.artist, currentSnapshot.album || '', currentSnapshot.duration || 0, currentSnapshot.id || currentVideoId || '');
       }
     }
     if ($.braccatoLyrics && currentSnapshot) {

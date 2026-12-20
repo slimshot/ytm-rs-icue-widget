@@ -537,6 +537,36 @@ braccato-lyrics {
   font-family: OpenSans, Arial, sans-serif;
 }
 
+.lyrics-credit {
+  display: block;
+  text-align: center;
+  margin: calc(var(--layout-unit) * 5) 0 calc(var(--layout-unit) * 4);
+  padding: 0 calc(var(--layout-unit) * 2);
+  font-size: var(--font-tiny);
+  line-height: 1.4;
+  opacity: 0.55;
+}
+
+.lyrics-credit[hidden] {
+  display: none;
+}
+
+.lyrics-credit-link {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.lyrics-credit-link:hover,
+.lyrics-credit-link:focus {
+  text-decoration: underline;
+}
+
 /* ===== Ticker ===== */
 #tickerTitle,
 #tickerTitleL {
