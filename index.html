@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>tr('ytm-rs Now Playing')</title>
+  <link rel="icon" type="image/svg+xml" href="resources/widget.svg" />
+
+  <!-- Braccato stylesheets -->
+  <link rel="stylesheet" type="text/css" href="braccato/core/dist/styles/variables.css" />
+  <link rel="stylesheet" type="text/css" href="braccato/core/dist/styles/lyrics.css" />
+  <link rel="stylesheet" type="text/css" href="braccato/core/dist/styles/instrumental.css" />
+
+  <!-- Widget feature properties -->
+  <meta name="x-icue-property" content="showLyrics" data-label="tr('Show Lyrics')" data-type="switch" data-default="true" />
+  <meta name="x-icue-property" content="showAlbumArt" data-label="tr('Show Album Art')" data-type="switch" data-default="true" />
+  <meta name="x-icue-property" content="tickerEnabled" data-label="tr('Scrolling Ticker')" data-type="switch" data-default="true" />
+  <meta name="x-icue-property" content="refreshRate" data-label="tr('Refresh Rate')" data-type="slider" data-default="1" data-min="1" data-max="5" data-step="1" data-unit-label="'Hz'" />
+
+  <!-- Widget Personalization (must be last group, in specified order) -->
+  <meta name="x-icue-property" content="textColor" data-label="tr('Text Color')" data-type="color" data-default="'#ffffff'" />
+  <meta name="x-icue-property" content="accentColor" data-label="tr('Accent Color')" data-type="color" data-default="'#4a90e2'" />
+  <meta name="x-icue-property" content="backgroundColor" data-label="tr('Background Color')" data-type="color" data-default="'#000000'" />
+  <meta name="x-icue-property" content="backgroundMedia" data-label="tr('Background Image')" data-type="media-selector" data-filters="['*.png','*.jpg','*.jpeg','*.webp']" />
+  <meta name="x-icue-property" content="glassBlur" data-label="tr('Glass Blur')" data-type="slider" data-default="0" data-min="0" data-max="30" data-step="1" />
+  <meta name="x-icue-property" content="transparency" data-label="tr('Background Transparency')" data-type="slider" data-default="100" data-min="0" data-max="100" data-step="1" />
+
+  <script id="x-icue-groups" type="application/json">
+  [
+    { "title": "tr('ytm-rs Now Playing')", "properties": ["showLyrics", "showAlbumArt", "tickerEnabled", "refreshRate"] },
+    { "title": "tr('Widget Personalization')", "properties": ["backgroundMedia", "glassBlur", "textColor", "accentColor", "backgroundColor", "transparency"] }
+  ]
+  </script>
+
+  <link rel="stylesheet" type="text/css" href="styles/ytm-rs.css" />
+</head>
+<body>
+  <div class="widget-root">
+    <div class="widget-background" aria-hidden="true">
+      <div class="main-glass"></div>
+      <div id="media-background"></div>
+    </div>
+
+    <div class="main-content" id="mainContent">
+      <!-- Loading state -->
+      <div class="state loading-state visible" id="stateLoading">
+        <div class="state-icon">...</div>
+        <div class="state-text" id="stateTextLoading">Loading...</div>
+      </div>
+
+      <!-- Setup needed state (first install, websocket unreachable) -->
+      <div class="state error-state" id="stateSetup">
+        <div class="state-icon">?</div>
+        <div class="state-text" id="stateTextSetup">Open ytm-rs and enable Stream Deck controls WebSocket</div>
+        <div class="state-hint" id="stateHint">Settings > Connections > Stream Deck controls</div>
+      </div>
+
+      <!-- Empty / no song state (was connected before, now no song) -->
+      <div class="state empty-state" id="stateEmpty">
+        <div class="state-icon">&#9835;</div>
+        <div class="state-text" id="stateTextEmpty">No song is playing</div>
+      </div>
+
+      <!-- Content state -->
+      <div class="state content" id="stateContent">
+        <!-- Default view: lyrics NOT showing -->
+        <div class="now-playing view-default" id="viewDefault">
+          <div class="top-row">
+            <div class="album-art-section">
+              <div class="album-art" id="albumArtContainer">
+                <img id="albumArt" src="" alt="Album art" />
+                <div class="no-art" id="noArt">&#9835;</div>
+              </div>
+            </div>
+            <div class="song-info-section">
+              <div class="title" id="title"></div>
+              <div class="ticker" id="tickerTitle" tabindex="0" role="region" aria-live="polite" aria-label="scrolling text">
+                <div class="ticker-track" id="tickerTrack">
+                  <span class="ticker-item" id="tickerText"></span>
+                </div>
+              </div>
+              <div class="artist" id="artist"></div>
+              <div class="album" id="album"></div>
+            </div>
+          </div>
+          <div class="footer" id="footer">
+            <div class="progress-section">
+              <div class="progress-times">
+                <span id="currentTime">0:00</span>
+                <span id="duration">0:00</span>
+              </div>
+              <div class="progress-bar">
+                <div class="progress-fill" id="progressFill"></div>
+              </div>
+            </div>
+            <div class="controls-section">
+              <button class="control-btn" id="btnShuffle" title="Shuffle">S</button>
+              <button class="control-btn" id="btnPrev" title="Previous">|&lt;</button>
+              <button class="control-btn play-btn" id="btnPlayPause" title="Play/Pause">&gt;</button>
+              <button class="control-btn" id="btnNext" title="Next">&gt;|</button>
+              <button class="control-btn" id="btnRepeat" title="Repeat">R</button>
+              <button class="control-btn" id="btnLyrics" title="Lyrics">L</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Lyrics view: left 1/3 info, right 2/3 Braccato lyrics -->
+        <div class="lyrics-view" id="viewLyrics">
+          <div class="lyrics-left">
+            <div class="album-art" id="albumArtContainerL">
+              <img id="albumArtL" src="" alt="Album art" />
+              <div class="no-art" id="noArtL">&#9835;</div>
+            </div>
+            <div class="song-info-compact">
+              <div class="title-compact" id="titleL"></div>
+              <div class="ticker" id="tickerTitleL" tabindex="0" role="region" aria-live="polite" aria-label="scrolling text">
+                <div class="ticker-track" id="tickerTrackL">
+                  <span class="ticker-item" id="tickerTextL"></span>
+                </div>
+              </div>
+              <div class="artist-compact" id="artistL"></div>
+              <div class="album-compact" id="albumL"></div>
+            </div>
+            <div class="progress-section-compact">
+              <div class="progress-times-compact">
+                <span id="currentTimeL">0:00</span>
+                <span id="durationL">0:00</span>
+              </div>
+              <div class="progress-bar-compact">
+                <div class="progress-fill-compact" id="progressFillL"></div>
+              </div>
+            </div>
+            <div class="controls-section-compact">
+              <button class="control-btn" id="btnPrevL" title="Previous">|&lt;</button>
+              <button class="control-btn play-btn" id="btnPlayPauseL" title="Play/Pause">&gt;</button>
+              <button class="control-btn" id="btnNextL" title="Next">&gt;|</button>
+              <button class="control-btn" id="btnHideLyrics" title="Hide Lyrics">H</button>
+            </div>
+          </div>
+          <div class="lyrics-right">
+            <div class="lyrics-header">
+              <div class="lyrics-title">Lyrics</div>
+            </div>
+            <braccato-lyrics id="braccatoLyrics"></braccato-lyrics>
+            <div id="lyricsFallback" style="display:none;">
+              <div id="lyricsDisplay"></div>
+              <div id="lyricsPlaceholder">No lyrics available</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- TickerTracker CSS -->
+  <style>
+  .ticker {
+    --gap: 24px;
+    --ticker-text-color: var(--text-color);
+    --ticker-text-opacity: 1;
+    --font-size: 8vmin;
+    --font-family: 'Lato', sans-serif;
+    --font-weight: 600;
+    --vertical-align: 50%;
+    --view-max-width: 70vmin;
+    position: absolute;
+    top: var(--vertical-align);
+    left: 50%;
+    transform: translate(-50%, -50%);
+    width: var(--view-max-width);
+    max-width: var(--view-max-width);
+    display: flex;
+    align-items: center;
+    overflow: hidden;
+    background: transparent;
+    color: var(--ticker-text-color);
+    opacity: var(--ticker-text-opacity);
+    font-family: var(--font-family);
+    box-sizing: border-box;
+    pointer-events: none;
+  }
+  .ticker-track {
+    display: inline-flex;
+    align-items: center;
+    white-space: nowrap;
+    gap: var(--gap);
+    will-change: transform;
+    min-width: 100%;
+  }
+  .ticker-item {
+    display: inline-block;
+    white-space: nowrap;
+    color: var(--ticker-text-color);
+    font-weight: var(--font-weight);
+    font-size: var(--font-size);
+    flex-shrink: 0;
+  }
+  .is-scrolling .ticker-track {
+    animation: ticker-scroll linear infinite running;
+    animation-duration: var(--duration, 10s);
+    justify-content: flex-start;
+  }
+  .ticker:hover .ticker-track, .ticker:focus-within .ticker-track { animation-play-state: paused; }
+  @keyframes ticker-scroll { 0% { transform: translateX(0); } 100% { transform: translateX(calc(var(--shift) * -1)); } }
+  .not-scrolling .ticker-track { animation: none; transform: none; justify-content: center; width: 100%; }
+  .not-scrolling .ticker-item { text-align: center; }
+  /* Widget-specific ticker overrides for song-info placement */
+#tickerTitle {
+  width: 100%;
+  max-width: 100%;
+  --view-max-width: 100%;
+  position: static;
+  top: auto;
+  left: auto;
+  transform: none;
+  margin-top: 0;                      /* was 1 * layout-unit */
+  font-size: calc(var(--layout-unit) * 7);
+}
+
+#tickerTitle .ticker-item {
+  font-size: calc(var(--layout-unit) * 7);
+  line-height: 1.08;                  /* match .title */
+}
+  </style>
+
+  <!-- TickerTracker JS -->
+  <script>
+  window.TickerTracker = (function() {
+    "use strict";
+    let ticker = null, track = null, textEl = null, isInitialized = false;
+    const SETUP_DELAY = 100, RESIZE_DEBOUNCE = 200, TEXT_UPDATE_DELAY = 50;
+    function debounce(fn, wait) {
+      let t;
+      return function (...a) {
+        clearTimeout(t);
+        t = setTimeout(() => { clearTimeout(t); fn(...a); }, wait);
+      };
+    }
+    function setupTicker() {
+      while (track.children.length > 1) track.removeChild(track.lastChild);
+      ticker.style.visibility = "hidden";
+      ticker.offsetHeight;
+      ticker.style.visibility = "visible";
+      const cw = Math.ceil(ticker.clientWidth), tw = Math.ceil(textEl.scrollWidth);
+      if (tw <= cw) {
+        ticker.classList.remove("is-scrolling");
+        ticker.classList.add("not-scrolling");
+        track.style.removeProperty("--duration");
+        track.style.removeProperty("--shift");
+        track.style.justifyContent = "center";
+        return;
+      }
+      ticker.classList.remove("not-scrolling");
+      ticker.classList.add("is-scrolling");
+      track.style.removeProperty("justify-content");
+      const clone = textEl.cloneNode(true);
+      track.appendChild(clone);
+      const gap = parseInt(getComputedStyle(track).getPropertyValue("--gap")) || 24;
+      const shift = tw + gap, fs = parseFloat(getComputedStyle(textEl).fontSize);
+      track.style.setProperty("--shift", shift + "px");
+      track.style.setProperty("--duration", (shift / (fs * 1.5)) + "s");
+    }
+    function init(tickerId, trackId, textId) {
+      ticker = document.getElementById(tickerId);
+      track = document.getElementById(trackId);
+      textEl = document.getElementById(textId);
+      if (!ticker || !track || !textEl) return false;
+      window.addEventListener("load", () => setTimeout(setupTicker, SETUP_DELAY));
+      window.addEventListener("resize", debounce(setupTicker, RESIZE_DEBOUNCE));
+      isInitialized = true;
+      if (document.readyState === "complete") setTimeout(setupTicker, SETUP_DELAY);
+      return true;
+    }
+    function setText(t) {
+      if (!isInitialized || !textEl) return false;
+      if (textEl.textContent !== t) {
+        textEl.textContent = t;
+        setTimeout(setupTicker, TEXT_UPDATE_DELAY);
+      }
+      return true;
+    }
+    function getText() {
+      return (isInitialized && textEl) ? textEl.textContent : "";
+    }
+    function recalculate() {
+      if (!isInitialized) return false;
+      setupTicker();
+      return true;
+    }
+    function setVerticalAlign(a) {
+      if (!isInitialized || !ticker) return false;
+      const v = { top: "10%", center: "50%", middle: "50%", bottom: "90%", header: "15%", footer: "85%" }[a] || (typeof a === "number" ? a + "%" : a);
+      ticker.style.setProperty("--vertical-align", v);
+      return true;
+    }
+    function isReady() {
+      return isInitialized && ticker && track && textEl;
+    }
+    function destroy() {
+      window.removeEventListener("load", setupTicker);
+      window.removeEventListener("resize", debounce(setupTicker, RESIZE_DEBOUNCE));
+      ticker = track = textEl = null;
+      isInitialized = false;
+      return true;
+    }
+    return { init, setText, getText, recalculate, setVerticalAlign, isReady, destroy };
+  })();
+  </script>
+
+  <!-- Inline error handler — ensures the widget renders even if the main script fails -->
+  <script>
+  window.onerror = function(msg, url, line) {
+    console.error('ytm-rs: global script error:', msg, url, line);
+    // Try to show content state so the widget isn't blank
+    try {
+      var loading = document.getElementById('stateLoading');
+      var content = document.getElementById('stateContent');
+      if (loading) loading.classList.remove('visible');
+      if (content) content.classList.add('visible');
+    } catch(e) {}
+    return true;
+  };
+  </script>
+
+  <!-- Widget logic (regular script, not module) -->
+  <script src="scripts/ytm-rs.js"></script>
+</body>
+</html>

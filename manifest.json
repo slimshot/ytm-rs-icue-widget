@@ -1,0 +1,25 @@
+{
+  "author": "ytm-rs Widget",
+  "id": "com.ytmrs.widget",
+  "name": "ytm-rs Now Playing",
+  "description": "Now playing widget with synchronized lyrics for ytm-rs via the Stream Deck WebSocket integration.",
+  "version": "1.0.0",
+  "preview_icon": "resources/widget.svg",
+  "min_app_version": "5.47",
+  "min_framework_version": "1.0.0",
+  "os": [
+    { "platform": "windows" }
+  ],
+  "supported_devices": [
+    { "type": "dashboard_lcd" }
+  ],
+  "interactive": true,
+  "required_plugins": [],
+  "permissions": [
+    { "type": "url", "domain": "127.0.0.1", "port": 26541 },
+    { "type": "url", "domain": "127.0.0.1", "port": 26542 },
+    { "type": "url", "domain": "yt3.googleusercontent.com" },
+    { "type": "url", "domain": "fonts.googleapis.com" },
+    { "type": "url", "domain": "fonts.gstatic.com" }
+  ]
+}
