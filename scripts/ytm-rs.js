@@ -427,7 +427,7 @@ async function fetchLRCLib(song, artist, album, dur, fetchKey) {
       }
     });
     if (!best) {
-      console.log('ytm-rs: LRCLib has no synced lyrics for this song, marking instrumental');
+      console.log('ytm-rs: LRCLib has no lyrics for this song, marking instrumental');
       setInstrumentalData(dur);
       return;
     }
@@ -595,6 +595,8 @@ function parseLRC(lrc, songDur) {
     var text = match[4].trim();
     if (text) {
       lines.push({ begin: begin, end: begin, text: text, type: 'lyric' });
+    } else {
+      lines.push({ begin: begin, end: begin, text: '(Instrumental)', type: 'instrumental' });
     }
   }
 

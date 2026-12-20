@@ -721,3 +721,32 @@ braccato-lyrics {
   }
   .progress-fill, .progress-fill-compact { transition: none; }
 }
+
+.lyrics-right {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+braccato-lyrics {
+  display: block;
+  flex: 1 1 auto;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  font-size: calc(var(--layout-unit) * 3.2);
+  padding-right: calc(var(--layout-unit) * 2);
+  box-sizing: border-box;
+  font-family: 'Lato', 'Noto Sans CJK JP', 'Yu Gothic', 'Meiryo', 'PingFang SC', 'Noto Sans CJK KR', OpenSans, Arial, sans-serif;
+  scrollbar-width: none;
+}
+
+braccato-lyrics::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+  display: none;
+}
